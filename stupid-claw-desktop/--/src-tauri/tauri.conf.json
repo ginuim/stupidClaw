@@ -42,8 +42,7 @@
       "icons/icon.ico"
     ],
     "resources": {
-      "../../../dist/": "stupidclaw_dist/",
-      "../../../.env": "stupidclaw_env"
+      "../../../dist/": "stupidclaw_dist/"
     }
   }
 }

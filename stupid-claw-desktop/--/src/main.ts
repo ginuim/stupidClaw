@@ -18,7 +18,6 @@ let editingProviderId: string | null = null;
 
 let WS_TOKEN = "stupid-claw-desktop-token"; // 会被 start_backend 返回的 token 覆盖
 const WS_URL = "ws://localhost:8080";
-const STORAGE_KEY = "stupidclaw_config";
 
 // DOM 元素
 const chatWindow = document.getElementById("chatWindow") as HTMLDivElement;
@@ -64,7 +63,7 @@ const portInput = document.getElementById("portInput") as HTMLInputElement;
 
 // 初始化
 async function init() {
-  loadConfig();
+  await loadConfig();  // 先异步读取持久化配置
   initProviderSelect();
   renderProvidersList();
   renderActiveProvider();
@@ -101,23 +100,21 @@ async function init() {
   setupEventListeners();
 }
 
-// 加载配置
-function loadConfig() {
+// 加载配置（从 Rust 读取 config.json）
+async function loadConfig() {
   try {
-    const saved = localStorage.getItem(STORAGE_KEY);
-    if (saved) {
-      config = { ...createDefaultConfig(), ...JSON.parse(saved) };
-    }
+    const saved = await invoke<AppConfig>("load_config");
+    config = { ...createDefaultConfig(), ...saved };
   } catch (e) {
     console.error("Failed to load config:", e);
     config = createDefaultConfig();
   }
 }
 
-// 保存配置
-function saveConfig() {
+// 保存配置（写入 Rust 一侧 config.json）
+async function saveConfig() {
   try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(config));
+    await invoke("save_config", { config });
   } catch (e) {
     console.error("Failed to save config:", e);
   }
@@ -137,6 +134,14 @@ function initProviderSelect() {
 // 更新通用设置显示
 function updateGeneralSettings() {
   portInput.value = config.port;
+  const imTokenInput = document.getElementById("imTokenInput") as HTMLInputElement;
+  const telegramTokenInput = document.getElementById("telegramTokenInput") as HTMLInputElement;
+  const debugEngineInput = document.getElementById("debugEngineInput") as HTMLInputElement;
+  const debugPromptInput = document.getElementById("debugPromptInput") as HTMLInputElement;
+  if (imTokenInput) imTokenInput.value = config.stupidImToken;
+  if (telegramTokenInput) telegramTokenInput.value = config.telegramBotToken;
+  if (debugEngineInput) debugEngineInput.checked = config.debugEngine;
+  if (debugPromptInput) debugPromptInput.checked = config.debugPrompt;
 }
 
 // 渲染供应商列表
@@ -643,11 +648,35 @@ function setupEventListeners() {
   });
 
   // 保存设置
-  saveSettings.addEventListener("click", () => {
+  saveSettings.addEventListener("click", async () => {
     config.port = portInput.value || "8080";
-    saveConfig();
+    const imTokenInput = document.getElementById("imTokenInput") as HTMLInputElement;
+    const telegramTokenInput = document.getElementById("telegramTokenInput") as HTMLInputElement;
+    const debugEngineInput = document.getElementById("debugEngineInput") as HTMLInputElement;
+    const debugPromptInput = document.getElementById("debugPromptInput") as HTMLInputElement;
+    if (imTokenInput) config.stupidImToken = imTokenInput.value.trim() || "stupid-claw-desktop-token";
+    if (telegramTokenInput) config.telegramBotToken = telegramTokenInput.value.trim();
+    if (debugEngineInput) config.debugEngine = debugEngineInput.checked;
+    if (debugPromptInput) config.debugPrompt = debugPromptInput.checked;
+
+    await saveConfig();
     settingsPanel.classList.remove("open");
-    alert("配置已保存，重启应用后生效");
+
+    // 重启后端使新配置生效
+    try {
+      updateStatus("connecting");
+      if (ws) { ws.close(); ws = null; }
+      const imUrl: string = await invoke("restart_backend_with_config");
+      const parsedUrl = new URL(imUrl);
+      const tokenFromBackend = parsedUrl.searchParams.get("token");
+      if (tokenFromBackend) WS_TOKEN = tokenFromBackend;
+      const imLink = document.getElementById("imWebUrl") as HTMLAnchorElement;
+      if (imLink) { imLink.href = imUrl; }
+      setTimeout(connectWebSocket, 500);
+    } catch (e) {
+      console.error("Failed to restart backend:", e);
+      updateStatus("error");
+    }
   });
 
   // 标签页切换

@@ -16,6 +16,10 @@ export type AppConfig = {
   providers: UserProviderConfig[];
   activeProviderId: string | null;
   port: string;
+  stupidImToken: string;
+  telegramBotToken: string;
+  debugEngine: boolean;
+  debugPrompt: boolean;
 };
 
 export function getProviderDef(value: string): Provider | undefined {
@@ -32,6 +36,10 @@ export function createDefaultConfig(): AppConfig {
     providers: [],
     activeProviderId: null,
     port: "8080",
+    stupidImToken: "stupid-claw-desktop-token",
+    telegramBotToken: "",
+    debugEngine: false,
+    debugPrompt: false,
   };
 }
 

@@ -106,6 +106,22 @@
             <input type="text" id="portInput" value="8080" placeholder="8080" />
           </div>
           <div class="setting-item">
+            <label>IM 访问密钥</label>
+            <input type="password" id="imTokenInput" placeholder="用于 WebSocket 认证" />
+          </div>
+          <div class="setting-item">
+            <label>Telegram Bot Token</label>
+            <input type="password" id="telegramTokenInput" placeholder="留空则不启用 Telegram" />
+          </div>
+          <div class="setting-item">
+            <label>调试：引擎日志</label>
+            <input type="checkbox" id="debugEngineInput" />
+          </div>
+          <div class="setting-item">
+            <label>调试：完整 Prompt</label>
+            <input type="checkbox" id="debugPromptInput" />
+          </div>
+          <div class="setting-item">
             <label>网页端 IM</label>
             <a id="imWebUrl" href="#" target="_blank" style="display: none; color: var(--accent-color);">打开网页 IM</a>
           </div>
