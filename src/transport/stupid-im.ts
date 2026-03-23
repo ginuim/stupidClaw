@@ -24,7 +24,8 @@ export function handleStupidIMRequest(req: IncomingMessage, res: ServerResponse)
 export function startStupidIM(
   token: string,
   onMessage: MessageHandler,
-  server?: import("node:http").Server
+  server?: import("node:http").Server,
+  onNewChat?: (chatId: string, send: (text: string) => void) => void
 ): void {
   let wss: WebSocketServer;
   let baseUrl = "";
@@ -72,6 +73,16 @@ export function startStupidIM(
 
     // 这里我们用连接本身的一个唯一ID作为 chatId，也可以由客户端传上来
     const chatId = url.searchParams.get("chatId") || Math.random().toString(36).slice(2);
+
+    // 首次连接打招呼（异步，不阻塞连接建立）
+    if (onNewChat) {
+      const send = (text: string) => {
+        if (ws.readyState === ws.OPEN) {
+          ws.send(JSON.stringify({ type: "message", text }));
+        }
+      };
+      onNewChat(chatId, send);
+    }
 
     ws.on("message", async (data) => {
       const text = data.toString().trim();

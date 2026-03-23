@@ -129,17 +129,41 @@ function wasTriggeredInMinute(job: CronJob, minuteKey: string): boolean {
 }
 
 function buildCronPrompt(job: CronJob): string {
-  const lines: string[] = [];
+  const now = new Date();
+  const weekDays = ["日", "一", "二", "三", "四", "五", "六"];
+  const timeStr = `${now.getFullYear()}年${now.getMonth() + 1}月${now.getDate()}日 星期${weekDays[now.getDay()]} ${now.getHours().toString().padStart(2, "0")}:${now.getMinutes().toString().padStart(2, "0")}`;
+
+  const lines: string[] = [
+    `[系统时间注入：现在是 ${timeStr}]`,
+    "",
+    "你被定时任务唤醒了。这不是用户主动找你聊天，而是你的「内心闹钟」响了。",
+    "你现在需要决定：要不要主动找用户聊点什么？",
+    "",
+    `任务要求：${job.task.requirement}`,
+  ];
 
   if (job.task.skillNames.length > 0) {
-    lines.push(`请调用以下技能：${job.task.skillNames.join("、")}`);
+    lines.push(`可用技能：${job.task.skillNames.join("、")}`);
   }
-
-  lines.push(`任务要求：${job.task.requirement}`);
 
   if (job.task.prompt?.trim()) {
     lines.push(`补充说明：${job.task.prompt.trim()}`);
   }
+
+  lines.push(
+    "",
+    "## 行动指南",
+    "1. 结合用户的 profile（长期记忆）思考用户现在可能在干嘛。",
+    "2. 如果你有 web_search 技能，可以搜一下最近有什么瓜、热点新闻、科技圈的破事，找个话茬。",
+    "3. 如果觉得现在确实没啥可聊的，或者用户大概率在忙，直接调用 skip_chat 工具跳过。真人不会每天准点像打卡一样找你聊天，偶尔跳过反而更真实。",
+    "4. 如果决定发消息，记住：",
+    "   - 像微信发消息一样，一句话搞定",
+    "   - 禁止使用任何模板前缀（如「定时任务」「早安问候」）",
+    "   - 禁止列表、分段、Emoji 堆砌",
+    "   - 带上你的性格：可以吐槽、损人、关心但嘴硬",
+    "   - 参考人话示例：「熬过周一了没？刚看到说马斯克又搞什么幺蛾子了，真能折腾。你晚上吃啥？」",
+    "   - 反面教材（绝对禁止）：「【下班提醒】叮！17:52啦，今天周一辛苦啦~ 给你播报一下今天的新闻...」",
+  );
 
   return lines.join("\n");
 }
@@ -148,22 +172,44 @@ async function triggerJob(
   job: CronJob,
   token: string,
   executor: CronExecutor
-): Promise<{ output: string; isError: boolean }> {
-  const execution = job.task.toolName
-    ? await executor.runSkill(job.task.toolName, job.task.toolArgs ?? {})
-    : await executor.runPrompt(
-        job.sessionKey ?? job.targetChatId,
-        buildCronPrompt(job)
-      );
-  const title = `【定时任务】${job.name}`;
-  const output = execution.ok
-    ? `${title}\n执行成功\n${execution.output}`
-    : `${title}\n执行失败\n${execution.output}`;
+): Promise<{ output: string; isError: boolean; skipped?: boolean }> {
+  // Mode 1：toolName 直接执行工具
+  if (job.task.toolName) {
+    const execution = await executor.runSkill(job.task.toolName, job.task.toolArgs ?? {});
+    const title = `【定时任务】${job.name}`;
+    const output = execution.ok
+      ? `${title}\n执行成功\n${execution.output}`
+      : `${title}\n执行失败\n${execution.output}`;
 
-  await sendMessage(token, job.targetChatId, output);
+    await sendMessage(token, job.targetChatId, output);
+
+    return {
+      output,
+      isError: !execution.ok
+    };
+  }
+
+  // Mode 2：LLM 生成模式
+  const execution = await executor.runPrompt(
+    job.sessionKey ?? job.targetChatId,
+    buildCronPrompt(job)
+  );
+
+  // 检测是否跳过
+  if (!execution.output || execution.output.includes("[SKIP_CHAT]")) {
+    console.log(`[cron] job "${job.name}" 选择跳过本次主动聊天`);
+    return {
+      output: "[SKIP_CHAT]",
+      isError: false,
+      skipped: true
+    };
+  }
+
+  // 正常发送消息给用户（不带定时任务前缀，更自然）
+  await sendMessage(token, job.targetChatId, execution.output);
 
   return {
-    output,
+    output: execution.output,
     isError: !execution.ok
   };
 }
@@ -205,23 +251,38 @@ async function tick(token: string, executor: CronExecutor): Promise<void> {
 
     try {
       const result = await triggerJob(job, token, executor);
-      await appendHistoryEvent({
-        ts: new Date().toISOString(),
-        chatId: job.targetChatId,
-        role: "assistant",
-        type: "tool_result",
-        tool: cronTool,
-        result: result.output,
-        isError: result.isError
-      });
-      await appendHistoryEvent({
-        ts: new Date().toISOString(),
-        chatId: job.targetChatId,
-        role: "assistant",
-        type: "message",
-        text: result.output
-      });
-      console.log(`[cron] triggered job=${job.id} name="${job.name}"`);
+
+      // 如果跳过，只记录 tool_result，不记录 message
+      if (result.skipped) {
+        await appendHistoryEvent({
+          ts: new Date().toISOString(),
+          chatId: job.targetChatId,
+          role: "assistant",
+          type: "tool_result",
+          tool: cronTool,
+          result: "[SKIP_CHAT] 本次定时任务跳过",
+          isError: false
+        });
+        console.log(`[cron] skipped job=${job.id} name="${job.name}"`);
+      } else {
+        await appendHistoryEvent({
+          ts: new Date().toISOString(),
+          chatId: job.targetChatId,
+          role: "assistant",
+          type: "tool_result",
+          tool: cronTool,
+          result: result.output,
+          isError: result.isError
+        });
+        await appendHistoryEvent({
+          ts: new Date().toISOString(),
+          chatId: job.targetChatId,
+          role: "assistant",
+          type: "message",
+          text: result.output
+        });
+        console.log(`[cron] triggered job=${job.id} name="${job.name}"`);
+      }
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       const output = `【定时任务】${job.name}\n执行失败\n${message}`;

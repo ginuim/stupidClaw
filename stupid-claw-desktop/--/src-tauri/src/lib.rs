@@ -242,6 +242,8 @@ impl StupidClawProcess {
 
         let mut cmd = Command::new(&node_path);
         cmd.arg(index_js.to_string_lossy().as_ref())
+            // 使用 --no-env-file 屏蔽自动读取 .env，所有配置均由下方环境变量注入
+            .arg("--no-env-file")
             // 不传 --config，直接用环境变量注入所有配置
             .current_dir(&working_dir)
             .env("PORT", &port_str)

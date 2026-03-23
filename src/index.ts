@@ -5,6 +5,7 @@ import path from "node:path";
 import dotenv from "dotenv";
 import { startCronScheduler } from "./cron.js";
 import { chat } from "./engine.js";
+import { isHistoryEmpty } from "./memory/history-store.js";
 import { ensureWorkspaceDirs } from "./memory/workspace-path.js";
 import { createSkillRegistry } from "./skills/registry.js";
 import { startTransport } from "./transport/index.js";
@@ -20,13 +21,17 @@ if (args[0] === "init") {
 }
 
 const configIdx = args.indexOf("--config");
+// --no-env-file: 桌面版通过环境变量注入配置，跳过 .env 文件读取
+const noEnvFile = args.includes("--no-env-file");
 const configPath =
   configIdx > -1 && args[configIdx + 1]
     ? path.resolve(process.cwd(), args[configIdx + 1])
     : path.resolve(process.cwd(), ".env");
 
 // 显式加载指定的 .env 文件
-if (fs.existsSync(configPath)) {
+if (noEnvFile) {
+  // 桌面版：环境变量已由 Tauri 注入，无需读取 .env
+} else if (fs.existsSync(configPath)) {
   dotenv.config({ path: configPath, quiet: true });
 } else if (configIdx > -1) {
   // 如果用户指定了但不存在，报错
@@ -193,9 +198,22 @@ async function main(): Promise<void> {
     }, 4000);
 
     try {
+      // 首次对话检测：如果 history 目录为空，注入打招呼上下文
+      const empty = await isHistoryEmpty();
+      let text = message.text;
+      if (empty) {
+        text = [
+          "[系统提示] 这是你第一次见到这个用户，你们之前完全没有聊过天。",
+          "请在回应用户消息的同时，自然地打个招呼，像真人加了新好友收到第一条消息一样。",
+          "可以顺便了解一下对方，但别搞得像客服问卷，保持你的性格。",
+          "",
+          "用户说：" + message.text,
+        ].join("\n");
+      }
+
       const result = await chat({
         chatId: message.chatId,
-        text: message.text
+        text,  // 使用可能被修改过的 text
       });
       await message.reply(result.replyText);
       const updateIdText = message.updateId === undefined ? "-" : String(message.updateId);
@@ -204,6 +222,27 @@ async function main(): Promise<void> {
       );
     } finally {
       clearInterval(typingInterval);
+    }
+  }, async (chatId, send) => {
+    // 首次连接打招呼
+    try {
+      const empty = await isHistoryEmpty();
+      if (!empty) return;  // history 目录不为空，不打招呼
+
+      const greetingPrompt = [
+        "[系统指令] 这是你第一次见到这个用户，你们之前完全没有聊过天。",
+        "请主动打个招呼，像真人加了新好友一样，随意聊几句。",
+        "可以顺便问问对方是做什么的、平时喜欢干嘛之类的，但不要像客服问卷调查一样一次问一堆问题。",
+        "记住你的人设，保持你的性格，一两句话就够了。",
+      ].join("\n");
+
+      const result = await chat({ chatId, text: greetingPrompt });
+      if (result.replyText) {
+        send(result.replyText);
+      }
+    } catch (err) {
+      console.error("[stupidIM] greeting failed:", err);
+      // 打招呼失败不影响正常功能
     }
   });
 }

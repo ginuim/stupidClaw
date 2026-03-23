@@ -10,6 +10,7 @@ import {
   type AgentSession
 } from "@mariozechner/pi-coding-agent";
 import { appendHistoryEvent } from "./memory/history-store.js";
+import { readPersona } from "./memory/persona-store.js";
 import { readProfileMarkdown } from "./memory/profile-store.js";
 import { resolveSafePath } from "./memory/workspace-path.js";
 import { IDENTITY_PROMPT_LINES } from "./prompt/identity.js";
@@ -482,6 +483,7 @@ function safeAppend(event: Parameters<typeof appendHistoryEvent>[0]): void {
 }
 
 async function buildTurnPrompt(chatId: string, text: string): Promise<string> {
+  const persona = await readPersona();
   const profile = await readProfileMarkdown();
   const now = new Date();
   const nowIso = now.toISOString();
@@ -495,6 +497,11 @@ async function buildTurnPrompt(chatId: string, text: string): Promise<string> {
     `now_iso=${nowIso}`,
     `now_local=${nowLocal}`,
     "</runtime_context>",
+    "",
+    "以下是你的人设定义，必须严格遵守：",
+    "<persona>",
+    persona.trim(),
+    "</persona>",
     "",
     "你正在和同一个用户持续对话。以下是长期记忆 profile.md，请优先遵守并引用其中稳定事实。",
     "",

@@ -35,7 +35,7 @@ export function resolveSafePath(targetPath: string): string {
 }
 
 export function ensureWorkspaceDirs(): void {
-  for (const dir of ["workspace", "history", "skills"]) {
+  for (const dir of ["workspace", "history", "skills", "personas"]) {
     fs.mkdirSync(resolveSafePath(dir), { recursive: true });
   }
 }

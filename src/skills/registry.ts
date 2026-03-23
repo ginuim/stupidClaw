@@ -1,6 +1,7 @@
 import type { SkillDefinition } from "./contracts.js";
 import { createClaudeCodeSkill } from "./coding/claude_code.js";
 import { createManageCronJobsSkill } from "./cron/manage_cron_jobs.js";
+import { createSkipChatSkill } from "./cron/skip_chat.js";
 import { getStandardFileSkillMetas } from "./file-skills.js";
 import { createQueryHistorySkill } from "./memory/query_history.js";
 import { createUpdateProfileSkill } from "./memory/update_profile.js";
@@ -33,6 +34,7 @@ export function createSkillRegistry(options: SkillRegistryOptions = {}): SkillRe
     updateProfile,
     skillCreator,
     manageCronJobs,
+    createSkipChatSkill(),
     createWebSearchSkill(),
     createGetWeatherSkill(),
     createClaudeCodeSkill()

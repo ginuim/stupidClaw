@@ -47,6 +47,21 @@ export interface QueryHistoryInput {
   limit?: number;
 }
 
+/**
+ * 检查 history 目录是否为空（无任何 .jsonl 文件）
+ * 用于首次对话检测
+ */
+export async function isHistoryEmpty(): Promise<boolean> {
+  try {
+    const historyDir = resolveSafePath("history");
+    const entries = await fs.readdir(historyDir);
+    return !entries.some(e => e.endsWith(".jsonl"));
+  } catch {
+    // 目录不存在也视为空
+    return true;
+  }
+}
+
 export async function queryHistory(
   input: QueryHistoryInput
 ): Promise<HistoryEvent[]> {

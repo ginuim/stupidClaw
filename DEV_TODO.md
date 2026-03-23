@@ -125,6 +125,9 @@
 - [x] 体验：提供 npm run im 命令快速打开网页端并自动填充 Token 与参数
 - [x] 优化：Landing Page 及 README / getting-started / 教程规划等 md 文案统一为「回归纯粹」
 - [x] 优化：README 文档，完善链接与项目说明
+- [x] 首次对话主动打招呼：StupidIM WebSocket 连接时检测 history 目录为空则主动打招呼
+- [x] Telegram 首次对话检测：通用消息处理路径中检测首次对话，注入打招呼上下文
+- [x] 统一检测逻辑：`isHistoryEmpty()` 函数，检查 `.stupidClaw/history/` 目录是否有 .jsonl 文件
 - [ ] 撰写第 8 期教程文章
 
 ---
@@ -209,9 +212,16 @@
 
 ---
 
-## 第 12 期：主动闲聊（待开发）
+## 第 12 期：Persona 与主动闲聊引擎
 
-- [ ] 主动闲聊功能开发
+- [x] Persona 系统：动态加载 `.stupidClaw/personas/current.md` 作为 Agent 人设
+- [x] Persona 存储模块：`src/memory/persona-store.ts`，文件不存在时自动创建默认模板
+- [x] Anti-AI-Smell 身份提示词：重写 `src/prompt/identity.ts`，嵌入 5 条反 AI 味底线
+- [x] 隐式画像更新规则：调用 update_profile 后禁止向用户暴露记录行为
+- [x] skip_chat 技能：`src/skills/cron/skip_chat.ts`，Cron 场景下 AI 可选择跳过聊天
+- [x] Cron 内心独白模式：改造 `buildCronPrompt()`，从定时发消息变为定时触发 AI 思考
+- [x] Cron skip 检测：`tick()` 中检测 `[SKIP_CHAT]` 标记，跳过时不发送消息
+- [ ] 撰写第 12 期教程文章
 
 ## Bugfix
 

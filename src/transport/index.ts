@@ -46,11 +46,12 @@ async function runPollingMode(
 
 export async function startTransport(
   token: string | undefined,
-  onMessage: MessageHandler
+  onMessage: MessageHandler,
+  onNewChat?: (chatId: string, send: (text: string) => void) => void
 ): Promise<void> {
   const imToken = process.env.STUPID_IM_TOKEN;
   if (imToken) {
-    startStupidIM(imToken, onMessage);
+    startStupidIM(imToken, onMessage, undefined, onNewChat);
   }
 
   if (!token) {
