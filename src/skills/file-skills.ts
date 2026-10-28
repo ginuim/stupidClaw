@@ -4,7 +4,7 @@ import {
   formatSkillsForPrompt,
   loadSkillsFromDir,
   type Skill
-} from "@mariozechner/pi-coding-agent";
+} from "@earendil-works/pi-coding-agent";
 import { resolveSafePath } from "../memory/workspace-path.js";
 import type { SkillMeta } from "./contracts.js";
 

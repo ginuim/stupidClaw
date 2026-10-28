@@ -2,7 +2,7 @@
 
 每次修改或开发代码后需更新本文件，勾选已完成项。
 
-当前开发分支：`phase-12-proactive-chat`
+当前开发分支：`phase-13-pi-upgrade`
 
 ## 全局硬约束（必须满足）
 
@@ -226,3 +226,14 @@
 ## Bugfix
 
 - [x] 修复定时任务重复触发导致「Agent is already processing」报错：将 lastTriggeredAt 写盘提前到 triggerJob 调用之前（乐观写），防止 LLM 调用超 15s 时下一个 tick 重复触发同一 session
+
+## 第 13 期：Pi SDK 最新版适配
+
+- [x] 迁移至 @earendil-works/pi-coding-agent 与 pi-ai 1.4.0，锁定版本
+- [x] 用异步 ModelRuntime 替换 AuthStorage，并向会话传入同一 runtime
+- [x] ResourceLoader 显式指定 cwd/agentDir，工具改用名称 allowlist（包含自定义工具）
+- [x] 修复 provider:model:tag 解析，保留模型 ID 内冒号
+- [x] 升级 ws 满足新版 OpenAI SDK peer 依赖
+- [x] 类型检查、7 项测试、构建以及离线会话创建验证通过
+- [x] 补充第 13 期教程
+- [ ] 真实供应商 API、Telegram 与 StupidIM 端到端验收

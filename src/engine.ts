@@ -1,14 +1,14 @@
 import fs from "node:fs";
 import {
-  AuthStorage,
-  createCodingTools,
+  ModelRuntime,
+  getAgentDir,
   createAgentSession,
   DefaultResourceLoader,
   formatSkillsForPrompt,
   ModelRegistry,
   SessionManager,
   type AgentSession
-} from "@mariozechner/pi-coding-agent";
+} from "@earendil-works/pi-coding-agent";
 import { appendHistoryEvent } from "./memory/history-store.js";
 import { readPersona } from "./memory/persona-store.js";
 import { readProfileMarkdown } from "./memory/profile-store.js";
@@ -201,7 +201,9 @@ function pickModel(modelRegistry: ModelRegistry) {
   if (config) {
     // 支持 provider:model_id 格式，也兼容旧的直接 model_id 格式（默认为 minimax-cn/minimax）
     if (config.includes(":")) {
-      const [provider, id] = config.split(":");
+      const separator = config.indexOf(":");
+      const provider = config.slice(0, separator);
+      const id = config.slice(separator + 1);
       const found = modelRegistry.find(provider, id);
       if (found) {
         debugLog(`selected model from config: ${provider}/${id}`);
@@ -244,20 +246,20 @@ function pickModel(modelRegistry: ModelRegistry) {
   );
 }
 
-function createModelRegistry(): ModelRegistry {
-  const authStorage = AuthStorage.create();
+async function createModelRegistry() {
+  const modelRuntime = await ModelRuntime.create();
   // 某些 provider 的环境变量名与内部 provider 名不完全一一对应，这里显式映射。
   if (process.env.OPENROUTER_API_KEY) {
-    authStorage.setRuntimeApiKey("openrouter", process.env.OPENROUTER_API_KEY);
+    await modelRuntime.setRuntimeApiKey("openrouter", process.env.OPENROUTER_API_KEY);
     debugLog("OPENROUTER_API_KEY loaded for openrouter");
   }
   // MiniMax 兼容：如果只填了 MINIMAX_API_KEY，则复用到 minimax-cn
   if (process.env.MINIMAX_API_KEY && !process.env.MINIMAX_CN_API_KEY) {
-    authStorage.setRuntimeApiKey("minimax-cn", process.env.MINIMAX_API_KEY);
+    await modelRuntime.setRuntimeApiKey("minimax-cn", process.env.MINIMAX_API_KEY);
     debugLog("MINIMAX_CN_API_KEY missing; reuse MINIMAX_API_KEY for minimax-cn");
   }
 
-  const registry = new ModelRegistry(authStorage);
+  const registry = new ModelRegistry(modelRuntime);
 
   // Ollama（本地模型，OpenAI 兼容，无需 API Key）
   const ollamaModelId = extractCustomModelId("ollama");
@@ -380,7 +382,7 @@ function createModelRegistry(): ModelRegistry {
     debugLog(`custom-anthropic provider registered, baseUrl=${process.env.CUSTOM_ANTHROPIC_BASE_URL}`);
   }
 
-  return registry;
+  return { registry, modelRuntime };
 }
 
 /** 从 STUPID_MODEL=provider:model_id 中提取指定 provider 的 model_id */
@@ -391,7 +393,7 @@ function extractCustomModelId(providerName: string): string | undefined {
 }
 
 async function createChatSession(chatId: string): Promise<ChatSession | null> {
-  const modelRegistry = createModelRegistry();
+  const { registry: modelRegistry, modelRuntime } = await createModelRegistry();
   const model = pickModel(modelRegistry);
 
   if (!model) {
@@ -429,6 +431,8 @@ async function createChatSession(chatId: string): Promise<ChatSession | null> {
   const fileSkillsPrompt = fileSkills.length > 0 ? formatSkillsForPrompt(fileSkills) : "";
 
   const loader = new DefaultResourceLoader({
+    cwd: WORKSPACE_ROOT,
+    agentDir: getAgentDir(),
     noExtensions: true,
     noSkills: true,
     noPromptTemplates: true,
@@ -441,12 +445,11 @@ async function createChatSession(chatId: string): Promise<ChatSession | null> {
   let session: AgentSession;
   try {
     ({ session } = await createAgentSession({
-      authStorage: modelRegistry.authStorage,
+      modelRuntime,
       cwd: WORKSPACE_ROOT,
-      modelRegistry,
       model,
       sessionManager: SessionManager.inMemory(),
-      tools: createCodingTools(WORKSPACE_ROOT),
+      tools: ["read", "bash", "edit", "write", ...skillRegistry.all.map((skill) => skill.tool.name)],
       customTools: skillRegistry.all.map((skill) => skill.tool),
       thinkingLevel: "off",
       resourceLoader: loader

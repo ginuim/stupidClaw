@@ -1,4 +1,4 @@
-import { Type } from "@mariozechner/pi-ai";
+import { Type } from "@earendil-works/pi-ai";
 import { queryHistory } from "../../memory/history-store.js";
 import type { SkillDefinition } from "../contracts.js";
 
