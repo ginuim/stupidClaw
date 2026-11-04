@@ -41,6 +41,24 @@ interface PendingTask {
   resolve: (task: Task) => void;
 }
 
+/** 会话里一条消息的概要，足以渲染完整的一轮对话，不含逐次工具事件 */
+export interface SessionMessage {
+  taskId: string;
+  text: string;
+  status: TaskStatus;
+  createdAt: string;
+  /** 本轮 Agent 的回复 */
+  result?: string;
+  /** 本轮失败原因 */
+  error?: string;
+  /** 本轮开始时的计划，取自第一条 plan 事件 */
+  plan?: string;
+  /** 工具调用次数 */
+  toolCount: number;
+  /** 本轮用到的工具名，去重后最多 8 个 */
+  tools: string[];
+}
+
 export interface SessionSummary {
   id: string;
   source: TaskSource;
@@ -49,8 +67,13 @@ export interface SessionSummary {
   updatedAt: string;
   taskCount: number;
   running: boolean;
-  messages: { taskId: string; text: string; status: TaskStatus; createdAt: string }[];
+  messages: SessionMessage[];
 }
+
+/** 回复文本在会话概要里的长度上限，完整内容仍可从任务详情读取 */
+const SESSION_RESULT_MAX = 4000;
+const SESSION_ERROR_MAX = 1000;
+const SESSION_PLAN_MAX = 500;
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const WEB_SESSION_PREFIX = "web:";
@@ -118,12 +141,36 @@ export class TaskBoard {
         updatedAt: last.createdAt,
         taskCount: tasks.length,
         running: tasks.some((task) => ["queued", "running", "cancelling"].includes(task.status)),
-        messages: tasks.map((task) => ({
-          taskId: task.id, text: task.text, status: task.status, createdAt: task.createdAt
-        }))
+        messages: tasks.map((task) => this.summarizeMessage(task))
       });
     }
     return summaries.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+  }
+
+  /** 把任务压成会话里的一条消息：保留回复、计划与工具摘要，丢弃逐次事件 */
+  private summarizeMessage(task: Task): SessionMessage {
+    let plan = "";
+    let toolCount = 0;
+    const tools: string[] = [];
+    for (const { detail } of task.events) {
+      if (detail.type === "plan" && !plan) plan = detail.text;
+      else if (detail.type === "tool_started") {
+        toolCount += 1;
+        if (detail.tool && tools.length < 8 && !tools.includes(detail.tool)) tools.push(detail.tool);
+      }
+    }
+    const message: SessionMessage = {
+      taskId: task.id,
+      text: task.text,
+      status: task.status,
+      createdAt: task.createdAt,
+      toolCount,
+      tools
+    };
+    if (task.result) message.result = clip(task.result, SESSION_RESULT_MAX);
+    if (task.error) message.error = clip(task.error, SESSION_ERROR_MAX);
+    if (plan) message.plan = clip(plan, SESSION_PLAN_MAX);
+    return message;
   }
 
   get(id: string) {
@@ -177,7 +224,6 @@ export class TaskBoard {
           // 同一会话必须复用同一个 chatId，否则每轮都会新建模型会话、丢失上下文
           chatId: sessionId === sharedWebSessionId() ? SHARED_WEB_CHAT_ID : sessionId,
           text, ...options.im, strict: true,
-          ephemeral: !options.im,
           signal: controller.signal,
           artifactDirectory: `artifacts/${id}`,
           onProgress: (event) => {
@@ -324,4 +370,8 @@ function imSessionId(taskId: string): string {
 
 function truncateTitle(text: string): string {
   return text.trim().replace(/\s+/g, " ").slice(0, 40);
+}
+
+function clip(text: string, max: number): string {
+  return text.length > max ? `${text.slice(0, max)}…` : text;
 }

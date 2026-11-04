@@ -5,6 +5,7 @@ import path from "node:path";
 import { setImmediate } from "node:timers/promises";
 import { test, type TestContext } from "node:test";
 import { listArtifacts, openArtifact } from "./artifacts.js";
+import type { ChatInput } from "../engine.js";
 import { TaskBoard } from "./task-board.js";
 
 async function workspace(context: TestContext) {
@@ -46,6 +47,23 @@ test("任务串行执行，可取消、重试并重新加载", async (context) =
     ["status", "status", "tool_started", "status"]);
 });
 
+test("网页任务不再以 ephemeral 运行，同一会话跨轮保留上下文", async (context) => {
+  const { directory, files } = await workspace(context);
+  const inputs: ChatInput[] = [];
+  const board = new TaskBoard(directory, files, async (input) => {
+    inputs.push(input);
+    return { replyText: "完成" };
+  });
+  const session = board.createSession();
+  await board.submit("第一轮", { sessionId: session.id }).completion;
+  await board.submit("第二轮", { sessionId: session.id }).completion;
+
+  assert.equal(inputs.length, 2);
+  assert.equal(inputs[0].ephemeral, undefined, "网页任务不应再主动 dispose 会话");
+  assert.equal(inputs[0].chatId, inputs[1].chatId, "同一会话复用同一 chatId，保留上下文");
+  assert.equal(inputs[0].chatId, session.id);
+});
+
 test("同一会话的任务共用 chatId，新建会话后独立", async (context) => {
   const { directory, files } = await workspace(context);
   const chatIds: string[] = [];
@@ -66,6 +84,7 @@ test("同一会话的任务共用 chatId，新建会话后独立", async (contex
   assert.notEqual(chatIds[2], chatIds[0]);
 
   // 未指定会话时落到共享会话，旧客户端行为不变
+  await new Promise((resolve) => setTimeout(resolve, 2));
   await board.submit("旧客户端").completion;
   assert.equal(chatIds[3], "web-shared");
 
@@ -76,6 +95,8 @@ test("同一会话的任务共用 chatId，新建会话后独立", async (contex
   assert.equal(titled.title, "第一条");
   assert.equal(titled.taskCount, 2);
   assert.deepEqual(titled.messages.map(({ text }) => text), ["第一条", "第二条"]);
+  assert.equal(titled.messages[0].result, "完成");
+  assert.equal(titled.messages[0].toolCount, 0);
   assert.equal(sessions[0].id, "web:web-shared");
 });
 
@@ -108,6 +129,13 @@ test("工具进度事件记录参数与结果，并可从历史恢复", async (c
     return { replyText: "完成" };
   });
   await board.submit("读文件").completion;
+
+  // 会话概要要带上回复、计划与工具摘要，前端才能渲染完整的一轮
+  const [summary] = board.listSessions();
+  assert.equal(summary.messages[0].result, "完成");
+  assert.equal(summary.messages[0].toolCount, 1);
+  assert.deepEqual(summary.messages[0].tools, ["read"]);
+  assert.equal(summary.messages[0].plan, undefined);
 
   const restored = new TaskBoard(directory, files, async () => assert.fail("加载历史时不得重新执行"));
   const [task] = restored.list();
