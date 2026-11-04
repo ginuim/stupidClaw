@@ -11,6 +11,7 @@
  *   POST /api/tasks/:id/cancel     取消
  *   POST /api/tasks/:id/retry      重试
  *   GET  /api/tasks/:id/file?path=&preview=1  制品预览 / 下载
+ *   GET  /api/system              本机 CPU / 内存 / 硬盘占用
  *   WS   /events                   实时变更通知
  * 不包含上传、终端、WebRTC、触控接管等后端不存在的能力。
  * ========================================================================= */
@@ -92,6 +93,9 @@ const state = {
   connected: false,
   taskListOpen: false,
   roadmapOpen: true,
+  sysOpen: false,
+  sysTimer: null,
+  sysBusy: false,
   sysOpen: false,
   sysTimer: null,
   sysBusy: false,
@@ -398,6 +402,10 @@ function apiCancel(id) {
 function apiRetry(id) {
   return request("/api/tasks/" + encodeURIComponent(id) + "/retry", { method: "POST" })
     .then((response) => response.json());
+}
+
+function apiSystem() {
+  return request("/api/system").then((response) => response.json());
 }
 
 /* ------------------------------ 连接状态 ------------------------------ */
@@ -2213,6 +2221,178 @@ function buildLogText() {
     .join("\n");
 }
 
+/* ------------------------------ 弹层：本机资源 ------------------------------ */
+
+const SYS_POLL_MS = 2000;
+
+function formatBytes(bytes) {
+  if (!Number.isFinite(bytes) || bytes <= 0) return "0 B";
+  const units = ["B", "KB", "MB", "GB", "TB"];
+  let value = bytes;
+  let index = 0;
+  while (value >= 1024 && index < units.length - 1) {
+    value /= 1024;
+    index += 1;
+  }
+  const digits = value >= 100 ? 0 : value >= 10 ? 1 : 2;
+  return value.toFixed(digits) + " " + units[index];
+}
+
+function formatRate(bytesPerSec) {
+  return formatBytes(bytesPerSec) + "/s";
+}
+
+function formatPercent(value) {
+  return Number.isFinite(value) ? Math.round(value) + "%" : "—";
+}
+
+function meterLevel(value) {
+  if (!Number.isFinite(value)) return "normal";
+  if (value >= 90) return "high";
+  if (value >= 75) return "warn";
+  return "normal";
+}
+
+function formatUptime(seconds) {
+  if (!Number.isFinite(seconds) || seconds <= 0) return "—";
+  const days = Math.floor(seconds / 86400);
+  const hours = Math.floor((seconds % 86400) / 3600);
+  const minutes = Math.floor((seconds % 3600) / 60);
+  if (days > 0) return days + " 天 " + hours + " 小时";
+  if (hours > 0) return hours + " 小时 " + minutes + " 分";
+  return Math.max(1, minutes) + " 分钟";
+}
+
+function platformLabel(platform) {
+  if (platform === "darwin") return "macOS";
+  if (platform === "linux") return "Linux";
+  if (platform === "win32") return "Windows";
+  return platform || "本机";
+}
+
+function diskIoText(io) {
+  if (!io) return { text: "读不到磁盘读写计数器", busy: false, icon: "alert" };
+  const parts = [];
+  if (io.readBytesPerSec != null) parts.push("读 " + formatRate(io.readBytesPerSec));
+  if (io.writeBytesPerSec != null) parts.push("写 " + formatRate(io.writeBytesPerSec));
+  if (!parts.length) parts.push("吞吐 " + formatRate(io.bytesPerSec));
+  parts.push(io.opsPerSec + " IOPS");
+  return { text: parts.join(" · "), busy: io.bytesPerSec > 1024 * 1024, icon: "hard-drive" };
+}
+
+function buildSysItem(item) {
+  const box = make("div", "sys-item");
+  const head = make("div", "sys-item-head");
+  head.appendChild(make("span", "sys-item-label", item.label));
+  head.appendChild(make("span", "sys-item-value", item.value));
+  box.appendChild(head);
+  if (Number.isFinite(item.percent)) {
+    const meter = make("div", "sys-meter");
+    const bar = make("i");
+    bar.style.width = Math.max(1, Math.min(100, item.percent)) + "%";
+    bar.dataset.level = meterLevel(item.percent);
+    meter.appendChild(bar);
+    box.appendChild(meter);
+  }
+  if (item.meta) box.appendChild(make("div", "sys-item-meta", item.meta));
+  if (item.io) {
+    const row = make("div", "sys-io");
+    row.dataset.busy = String(Boolean(item.io.busy));
+    row.appendChild(iconEl(item.io.icon));
+    row.appendChild(make("span", "", item.io.text));
+    box.appendChild(row);
+  }
+  return box;
+}
+
+function renderSystemPanel(snapshot) {
+  const body = $("sysPopBody");
+  if (!snapshot) {
+    body.replaceChildren(make("p", "sys-loading", "正在采样本机资源…"));
+    return;
+  }
+  const cpu = snapshot.cpu || {};
+  const memory = snapshot.memory || {};
+  const disk = snapshot.disk || {};
+  const items = [];
+  items.push({
+    label: "CPU",
+    value: formatPercent(cpu.usage),
+    percent: cpu.usage,
+    meta: [
+      cpu.cores ? cpu.cores + " 核" : "",
+      Array.isArray(cpu.load) && cpu.load.length
+        ? "负载 " + cpu.load.map((value) => Number(value).toFixed(2)).join(" · ")
+        : ""
+    ].filter(Boolean).join(" · ")
+  });
+  items.push({
+    label: "内存",
+    value: formatPercent(memory.usage),
+    percent: memory.usage,
+    meta: formatBytes(memory.used) + " / " + formatBytes(memory.total) + " · 可用 " + formatBytes(memory.available)
+  });
+  items.push({
+    label: "硬盘",
+    value: disk.total ? formatPercent(disk.usage) : "—",
+    percent: disk.usage,
+    meta: disk.total
+      ? formatBytes(disk.used) + " / " + formatBytes(disk.total) + " · 可用 " + formatBytes(disk.available)
+      : "读不到磁盘容量信息",
+    io: diskIoText(disk.io)
+  });
+  body.replaceChildren(...items.map(buildSysItem));
+  $("sysPopSub").textContent = platformLabel(snapshot.platform) + " · 已运行 " + formatUptime(snapshot.uptime);
+  $("sysPopFoot").textContent = "更新于 " + formatClockSeconds(snapshot.at) + " · 每 2 秒自动刷新";
+}
+
+async function pollSystem() {
+  if (!state.sysOpen || state.sysBusy) return;
+  state.sysBusy = true;
+  try {
+    const data = await apiSystem();
+    if (state.sysOpen) renderSystemPanel(data);
+  } catch (error) {
+    if (!state.sysOpen) return;
+    const message = error && error.status === 401 ? "访问密钥无效，请重新连接。" : "读取失败：" + (error && error.message ? error.message : "未知错误");
+    $("sysPopBody").replaceChildren(make("p", "sys-loading", message));
+    $("sysPopSub").textContent = "未连接";
+  } finally {
+    state.sysBusy = false;
+  }
+}
+
+function openSystem() {
+  if (state.sysOpen) return;
+  if (state.paletteOpen) closePalette();
+  if (!$("brandOverlay").hidden) closeBrand();
+  if (state.taskListOpen) closeTaskList();
+  state.sysOpen = true;
+  $("sysPopover").hidden = false;
+  $("sysBtn").setAttribute("aria-expanded", "true");
+  $("sysPopSub").textContent = "正在采样…";
+  $("sysPopFoot").textContent = "每 2 秒自动刷新";
+  renderSystemPanel(null);
+  void pollSystem();
+  state.sysTimer = setInterval(() => { void pollSystem(); }, SYS_POLL_MS);
+}
+
+function closeSystem() {
+  if (!state.sysOpen) return;
+  state.sysOpen = false;
+  $("sysPopover").hidden = true;
+  $("sysBtn").setAttribute("aria-expanded", "false");
+  if (state.sysTimer) {
+    clearInterval(state.sysTimer);
+    state.sysTimer = null;
+  }
+}
+
+function toggleSystem() {
+  if (state.sysOpen) closeSystem();
+  else openSystem();
+}
+
 /* ------------------------------ 渲染：状态栏 / 输入区 ------------------------------ */
 
 function renderStatusbar() {
@@ -2307,6 +2487,7 @@ function setBackgroundInert(inert) {
 
 function openBrand() {
   if (state.paletteOpen) closePalette();
+  closeSystem();
   closeSystem();
   state.brandReturnFocus = document.activeElement;
   $("brandOverlay").hidden = false;
@@ -2604,6 +2785,11 @@ function handleGlobalKeydown(event) {
       closeSystem();
       return;
     }
+    if (state.sysOpen) {
+      event.preventDefault();
+      closeSystem();
+      return;
+    }
     if (!$("brandOverlay").hidden) {
       event.preventDefault();
       closeBrand();
@@ -2682,6 +2868,15 @@ function bindEvents() {
       closeBrand();
     });
     button.addEventListener("keydown", handleBrandKeydown);
+  });
+
+  $("sysBtn").addEventListener("click", toggleSystem);
+  $("sysRefreshBtn").addEventListener("click", () => { void pollSystem(); });
+  document.addEventListener("click", (event) => {
+    if (!state.sysOpen) return;
+    const target = event.target;
+    if (target && typeof target.closest === "function" && target.closest("#sysPopover, #sysBtn")) return;
+    closeSystem();
   });
 
   $("sysBtn").addEventListener("click", toggleSystem);

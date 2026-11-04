@@ -5,6 +5,7 @@ import path from "node:path";
 import { pipeline } from "node:stream/promises";
 import { WebSocket, WebSocketServer } from "ws";
 import { listArtifacts, openArtifact } from "./artifacts.js";
+import { createSystemStats } from "./system-stats.js";
 import type { TaskBoard } from "./task-board.js";
 
 const page = new URL("../../public/tasks.html", import.meta.url);
@@ -91,6 +92,7 @@ export async function startTaskServer(board: TaskBoard, options: {
   const { host, port, token } = options;
   if (token.length < 16 || /\s/.test(token)) throw new Error("STUPID_TASK_TOKEN 至少需要 16 个非空白字符。");
   const secret = Buffer.from(token);
+  const systemStats = createSystemStats();
   function authorized(value: string): boolean {
     const candidate = Buffer.from(value);
     return candidate.length === secret.length && timingSafeEqual(candidate, secret);
@@ -114,6 +116,9 @@ export async function startTaskServer(board: TaskBoard, options: {
     if (!authorized(req.headers.authorization?.replace(/^Bearer /, "") ?? "") ||
         !req.headers.authorization?.startsWith("Bearer ")) {
       throw new RequestError(401, "访问密钥无效。");
+    }
+    if (pathname === "/api/system") {
+      if (req.method === "GET") return json(res, 200, await systemStats.snapshot());
     }
     if (pathname === "/api/sessions") {
       if (req.method === "GET") return json(res, 200, board.listSessions());

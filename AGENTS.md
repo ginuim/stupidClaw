@@ -193,6 +193,7 @@ stupidClaw/
 - **模型选择逻辑**：`src/engine.ts` 的 `pickModel()`
 - **技能注册**：`src/skills/registry.ts`
 - **沙盒路径控制**：`src/memory/workspace-path.ts`
+- **任务台本机资源采集**：`src/tasks/system-stats.ts`（CPU / 内存 / 硬盘，接口 `GET /api/system`）
 
 ---
 
