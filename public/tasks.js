@@ -72,6 +72,11 @@ const state = {
   sessionId: null,
   streamTaskIds: [],
   expandedCalls: new Set(),
+  /** 运行日志里手动展开的详情，键为事件 seq */
+  expandedLogs: new Set(),
+  details: new Map(),
+  animatedTurns: new Set(),
+  animatedCalls: new Set(),
   brand: "veloce",
   theme: "light",
   sim: "desktop",
@@ -87,6 +92,9 @@ const state = {
   connected: false,
   taskListOpen: false,
   roadmapOpen: true,
+  sysOpen: false,
+  sysTimer: null,
+  sysBusy: false,
   paletteOpen: false,
   paletteItems: [],
   paletteIndex: 0,
@@ -585,14 +593,62 @@ function currentSession() {
   return state.sessions.find((item) => item.id === state.sessionId) || null;
 }
 
+/**
+ * 会话概要只带回复和工具数量，逐次工具事件要单独取。
+ * 有缓存就用完整任务，没有就先按概要渲染。
+ */
+function messageView(message) {
+  const detail = state.details.get(message.taskId);
+  if (detail) return Object.assign({ detailLoaded: true }, detail);
+  return {
+    id: message.taskId,
+    text: message.text,
+    status: message.status,
+    createdAt: message.createdAt,
+    events: [],
+    result: message.result || "",
+    error: message.error || "",
+    plan: message.plan || "",
+    toolCount: message.toolCount || 0,
+    tools: Array.isArray(message.tools) ? message.tools : [],
+    detailLoaded: false
+  };
+}
+
+function trimDetails() {
+  while (state.details.size > 60) {
+    const oldest = state.details.keys().next().value;
+    if (oldest === undefined || (state.task && state.task.id === oldest)) break;
+    state.details.delete(oldest);
+  }
+}
+
+async function loadMessageDetail(taskId) {
+  if (!state.token || state.details.has(taskId)) return;
+  try {
+    const task = await apiTask(taskId);
+    state.details.set(taskId, task);
+    trimDetails();
+    // 用户点「展开」就是为了看这一次的参数与结果，加载完成后直接展开
+    for (const call of toolCalls(task)) state.expandedCalls.add(callKey(taskId, call));
+    renderStream();
+  } catch (error) {
+    if (error.status === 401) { disconnect("访问密钥无效，请重新连接。"); return; }
+    showToast(error.message, "error");
+  }
+}
+
 function applyTask(task) {
   const previous = state.task;
   const changed = !previous || previous.id !== task.id;
   state.task = task;
   state.selectedId = task.id;
+  state.details.set(task.id, task);
+  trimDetails();
   if (task.sessionId) state.sessionId = task.sessionId;
   if (changed) {
     if (state.viewerOpen) closeViewer();
+    state.expandedLogs.clear();
     state.previewModes = { artifact: null, file: null };
     const files = task.files || [];
     if (!files.some((file) => file.path === state.artifactPath)) state.artifactPath = files[0] ? files[0].path : null;
@@ -614,6 +670,8 @@ function selectSession(id) {
   state.artifactPath = null;
   state.filePath = null;
   state.expandedCalls.clear();
+  state.animatedTurns.clear();
+  state.animatedCalls.clear();
   updateTaskUrl();
   closeTaskList();
   renderAll();
@@ -645,6 +703,8 @@ async function createSession() {
     state.artifactPath = null;
     state.filePath = null;
     state.expandedCalls.clear();
+    state.animatedTurns.clear();
+    state.animatedCalls.clear();
     closeTaskList();
     updateTaskUrl();
     renderAll();
@@ -1063,7 +1123,8 @@ function renderHeader() {
   const task = state.task;
   const session = currentSession();
   const running = state.tasks.filter((item) => isActive(item.status)).length;
-  $("sessionCount").textContent = String(state.sessions.length);
+  // 徽标跟着当前会话走，表示这一段对话里有几条消息
+  $("sessionCount").textContent = String(session ? session.taskCount : state.sessions.length);
   $("runCount").textContent = running + " 个运行中";
   $("runCount").dataset.active = String(running > 0);
   $("sessionSwitcherTitle").textContent = session ? truncate(session.title, 24) : "新建会话";
@@ -1268,10 +1329,12 @@ function buildToolAction(task, call) {
   const duration = finished
     ? new Date(call.finishedAt).getTime() - new Date(call.startedAt).getTime()
     : 0;
-  const key = callKey(task.id, call.callId);
+  const key = callKey(task.id, call);
   const open = state.expandedCalls.has(key);
 
   const action = make("div", "action");
+  // 只有第一次出现的卡片才播放入场动画，否则每次刷新整屏都会闪一下
+  if (state.animatedCalls.has(key)) action.classList.add("no-anim");
   action.dataset.state = call.isError ? "error" : finished ? "finished" : stopped ? "stopped" : "running";
   action.dataset.open = String(open);
   const expandable = Boolean(call.args) || Boolean(call.result) || finished;
@@ -1342,7 +1405,10 @@ function buildToolAction(task, call) {
 
 function appendTurn(fragment, task, viewState) {
   const running = task.status === "queued" || task.status === "running" || task.status === "cancelling";
+  const turnKey = task.id + ":" + task.status;
+  const animate = !state.animatedTurns.has(turnKey);
   const userBubble = make("div", "msg msg-user");
+  if (!animate) userBubble.classList.add("no-anim");
   const userHead = make("div", "msg-head");
   userHead.appendChild(make("span", "who", "我"));
   userHead.appendChild(make("span", "spacer"));
@@ -1359,9 +1425,10 @@ function appendTurn(fragment, task, viewState) {
   }
   fragment.appendChild(userBubble);
 
-  const plan = planText(task);
+  const plan = task.detailLoaded ? planText(task) : task.plan;
   if (plan) {
     const planBubble = make("div", "msg msg-plan");
+    if (!animate) planBubble.classList.add("no-anim");
     const head = make("div", "msg-head");
     head.appendChild(iconEl("sparkles", "icon"));
     head.appendChild(make("span", "who", "Agent · 计划"));
@@ -1374,15 +1441,37 @@ function appendTurn(fragment, task, viewState) {
     fragment.appendChild(planBubble);
   }
 
-  const calls = toolCalls(task);
+  const calls = task.detailLoaded ? toolCalls(task) : [];
   if (calls.length) {
     const group = make("div", "actions");
     for (const call of calls) group.appendChild(buildToolAction(task, call));
+    fragment.appendChild(group);
+  } else if (!task.detailLoaded && task.toolCount > 0) {
+    const group = make("div", "actions");
+    const toggle = make("button", "action action-load");
+    toggle.type = "button";
+    toggle.dataset.state = "idle";
+    const icon = make("span", "action-icon");
+    icon.appendChild(iconEl("terminal"));
+    const body = make("span", "action-body");
+    body.appendChild(make("span", "action-name", task.toolCount + " 次工具调用"));
+    const names = (task.tools || []).join(" · ");
+    body.appendChild(make("span", "action-note", names ? names + " · 点击展开参数与结果" : "点击展开参数与结果"));
+    toggle.append(icon, body);
+    toggle.appendChild(iconEl("chevron-down", "icon action-chevron"));
+    toggle.addEventListener("click", () => {
+      toggle.disabled = true;
+      toggle.dataset.state = "loading";
+      body.querySelector(".action-note").textContent = "正在读取…";
+      void loadMessageDetail(task.id);
+    });
+    group.appendChild(toggle);
     fragment.appendChild(group);
   }
 
   if (task.result) {
     const resultBubble = make("div", "msg");
+    if (!animate) resultBubble.classList.add("no-anim");
     const head = make("div", "msg-head");
     head.appendChild(iconEl("check-circle", "icon"));
     head.appendChild(make("span", "who", "Agent · 结果"));
@@ -1398,6 +1487,7 @@ function appendTurn(fragment, task, viewState) {
 
   if (task.error) {
     const errorBubble = make("div", "msg msg-error");
+    if (!animate) errorBubble.classList.add("no-anim");
     const head = make("div", "msg-head");
     head.appendChild(iconEl("alert", "icon"));
     head.appendChild(make("span", "who", "执行失败"));
@@ -1455,16 +1545,15 @@ function renderStream() {
   }
 
   messages.forEach((message, index) => {
-    const detail = state.task && state.task.id === message.taskId ? state.task : null;
-    // 详情还没拉到（或历史任务未展开）时，先用会话概要渲染一条占位消息
-    const view = detail || {
-      id: message.taskId, text: message.text, status: message.status,
-      createdAt: message.createdAt, events: []
-    };
-    appendTurn(fragment, view, { index: index + 1, multiple: messages.length > 1 });
+    appendTurn(fragment, messageView(message), { index: index + 1, multiple: messages.length > 1 });
   });
 
   stream.replaceChildren(fragment);
+  for (const message of messages) {
+    state.animatedTurns.add(message.taskId + ":" + message.status);
+    const detail = state.details.get(message.taskId);
+    if (detail) for (const call of toolCalls(detail)) state.animatedCalls.add(callKey(message.taskId, call));
+  }
   if (atBottom || state.streamTaskId !== task?.id) stream.scrollTop = stream.scrollHeight;
   state.streamTaskId = task ? task.id : null;
 }
@@ -2022,13 +2111,15 @@ function logEntries(task) {
   const entries = [];
   for (const event of taskEvents(task)) {
     const detail = event.detail || {};
+    const key = "seq-" + event.seq;
     if (detail.type === "status") {
-      entries.push({ at: event.at, kind: "status", text: "状态 → " + statusLabel(detail.status) });
+      entries.push({ key, at: event.at, kind: "status", text: "状态 → " + statusLabel(detail.status) });
     } else if (detail.type === "plan") {
-      entries.push({ at: event.at, kind: "plan", text: detail.text || "（空计划）" });
+      entries.push({ key, at: event.at, kind: "plan", text: detail.text || "（空计划）" });
     } else if (detail.type === "tool_started") {
       const hint = firstLine(truncate(firstLine(detail.args || ""), 72));
       entries.push({
+        key,
         at: event.at,
         kind: "tool",
         text: "开始 " + (detail.tool || "工具") + (hint ? " · " + hint : ""),
@@ -2036,6 +2127,7 @@ function logEntries(task) {
       });
     } else if (detail.type === "tool_finished") {
       entries.push({
+        key,
         at: event.at,
         kind: "tool",
         text: (detail.isError ? "失败 " : "完成 ") + (detail.tool || "工具"),
@@ -2043,9 +2135,16 @@ function logEntries(task) {
       });
     }
   }
-  if (task && task.result) entries.push({ at: null, kind: "result", text: task.result });
-  if (task && task.error) entries.push({ at: null, kind: "error", text: task.error });
+  if (task && task.result) entries.push({ key: "result", at: null, kind: "result", text: task.result });
+  if (task && task.error) entries.push({ key: "error", at: null, kind: "error", text: task.error });
   return entries;
+}
+
+function buildLogDetail(entry) {
+  const pre = make("pre", "log-detail");
+  pre.textContent = truncate(entry.detail, 4000);
+  if (entry.detail.length > 4000) pre.appendChild(make("span", "detail-warning", "\n内容较长，已截断显示"));
+  return pre;
 }
 
 function renderLog() {
@@ -2056,24 +2155,47 @@ function renderLog() {
   if (!task) {
     const line = make("div", "log-line");
     line.dataset.kind = "status";
+    line.appendChild(make("span", "log-gutter"));
     line.appendChild(make("span", "log-time", "--:--:--"));
     line.appendChild(make("span", "log-kind", "等待"));
     line.appendChild(make("span", "log-text", "执行一条消息后查看运行日志。"));
     fragment.appendChild(line);
   } else {
     for (const entry of logEntries(task)) {
+      const expandable = Boolean(entry.detail);
+      const open = expandable && state.expandedLogs.has(entry.key);
       const line = make("div", "log-line");
       line.dataset.kind = entry.kind;
+      const gutter = make("span", "log-gutter");
+      if (expandable) {
+        const toggle = make("button", "log-toggle");
+        toggle.type = "button";
+        toggle.dataset.open = String(open);
+        toggle.setAttribute("aria-expanded", String(open));
+        toggle.setAttribute("aria-label", (open ? "收起" : "展开") + " " + logKindLabel(entry.kind) + "详情");
+        toggle.title = open ? "收起详情" : "展开详情";
+        toggle.appendChild(iconEl("chevron-right", "icon log-toggle-icon"));
+        toggle.addEventListener("click", () => {
+          // 就地展开/收起，不重排整块日志，避免滚动位置跳动
+          const next = !state.expandedLogs.has(entry.key);
+          if (next) state.expandedLogs.add(entry.key);
+          else state.expandedLogs.delete(entry.key);
+          toggle.dataset.open = String(next);
+          toggle.setAttribute("aria-expanded", String(next));
+          toggle.setAttribute("aria-label", (next ? "收起" : "展开") + " " + logKindLabel(entry.kind) + "详情");
+          toggle.title = next ? "收起详情" : "展开详情";
+          const existing = line.nextElementSibling;
+          if (next) line.after(buildLogDetail(entry));
+          else if (existing && existing.classList.contains("log-detail")) existing.remove();
+        });
+        gutter.appendChild(toggle);
+      }
+      line.appendChild(gutter);
       line.appendChild(make("span", "log-time", entry.at ? formatClockSeconds(entry.at) : "结束"));
       line.appendChild(make("span", "log-kind", logKindLabel(entry.kind)));
       line.appendChild(make("span", "log-text", entry.text));
       fragment.appendChild(line);
-      if (entry.detail) {
-        const pre = make("pre", "log-detail");
-        pre.textContent = truncate(entry.detail, 4000);
-        if (entry.detail.length > 4000) pre.appendChild(make("span", "detail-warning", "\n内容较长，已截断显示"));
-        fragment.appendChild(pre);
-      }
+      if (open) fragment.appendChild(buildLogDetail(entry));
     }
   }
   output.replaceChildren(fragment);
@@ -2157,6 +2279,7 @@ function setPane(pane) {
 /* ------------------------------ 弹层：品牌预览 ------------------------------ */
 
 function hideOverlays() {
+  closeSystem();
   if (state.paletteOpen) {
     state.paletteOpen = false;
     $("paletteOverlay").hidden = true;
@@ -2184,6 +2307,7 @@ function setBackgroundInert(inert) {
 
 function openBrand() {
   if (state.paletteOpen) closePalette();
+  closeSystem();
   state.brandReturnFocus = document.activeElement;
   $("brandOverlay").hidden = false;
   $("brandBtn").setAttribute("aria-expanded", "true");
@@ -2213,7 +2337,7 @@ function buildPaletteItems() {
   const task = state.task;
   paletteAdd(items, "会话", "新建会话", "", "square-plus", () => { void createSession(); }, ["会话", "新建", "session"]);
   paletteAdd(items, "会话", state.taskListOpen ? "收起会话列表" : "展开会话列表", "", "list-todo", toggleTaskList, ["会话", "列表"]);
-  paletteAdd(items, "任务", "新建任务", "N", "plus", () => focusComposer(true), ["新建", "提交", "new"]);
+  paletteAdd(items, "会话", "聚焦输入框", "", "corner-down-left", () => focusComposer(false), ["输入", "聚焦", "focus"]);
   paletteAdd(items, "任务", "刷新任务数据", "R", "refresh", () => { void refresh().then(() => showToast("已刷新")); }, ["刷新", "reload"]);
   if (task) {
     paletteAdd(items, "会话", "复制当前会话链接", "", "copy", () => { void copyText(taskLink(), "会话链接已复制"); }, ["链接", "分享"]);
@@ -2249,6 +2373,7 @@ function paletteQueryMatches(item, query) {
 function openPalette() {
   if (state.paletteOpen) return;
   if (!isBoardVisible()) return;
+  closeSystem();
   if (!$("brandOverlay").hidden) closeBrand();
   state.paletteOpen = true;
   state.paletteReturnFocus = document.activeElement;
@@ -2425,7 +2550,6 @@ function handleQuickChip(event) {
   if (action === "cancel") void cancelCurrent();
   else if (action === "retry") void retryCurrent();
   else if (action === "copy") void copyText(taskLink(), "会话链接已复制");
-  else if (action === "session") void createSession();
 }
 
 /* ------------------------------ 键盘与焦点 ------------------------------ */
@@ -2473,6 +2597,11 @@ function handleGlobalKeydown(event) {
     if (state.paletteOpen) {
       event.preventDefault();
       closePalette();
+      return;
+    }
+    if (state.sysOpen) {
+      event.preventDefault();
+      closeSystem();
       return;
     }
     if (!$("brandOverlay").hidden) {
@@ -2555,6 +2684,15 @@ function bindEvents() {
     button.addEventListener("keydown", handleBrandKeydown);
   });
 
+  $("sysBtn").addEventListener("click", toggleSystem);
+  $("sysRefreshBtn").addEventListener("click", () => { void pollSystem(); });
+  document.addEventListener("click", (event) => {
+    if (!state.sysOpen) return;
+    const target = event.target;
+    if (target && typeof target.closest === "function" && target.closest("#sysPopover, #sysBtn")) return;
+    closeSystem();
+  });
+
   $("paletteBtn").addEventListener("click", openPalette);
   $("paletteOverlay").addEventListener("click", (event) => {
     if (event.target === $("paletteOverlay")) closePalette();
@@ -2583,7 +2721,6 @@ function bindEvents() {
   document.querySelectorAll("[data-sim-btn]").forEach((button) => {
     button.addEventListener("click", () => applySim(button.dataset.simBtn, { announce: true }));
   });
-  $("newTaskBtn").addEventListener("click", () => focusComposer(true));
   ["newSessionBtn", "newSessionInlineBtn"].forEach((id) => {
     $(id).addEventListener("click", () => { void createSession(); });
   });

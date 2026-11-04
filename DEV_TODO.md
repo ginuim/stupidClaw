@@ -2,7 +2,30 @@
 
 每次修改或开发代码后需更新本文件，勾选已完成项。
 
-当前开发分支：`phase-17-sessions`
+当前开发分支：`phase-18-history-budget`
+
+## 第 18 期：历史查询不再撑爆上下文
+
+- [x] history 写入收口：`tool_result.result` ≤ 4000 字、`tool_call.args` ≤ 2000 字、`message.text` ≤ 20000 字，超限截断并标记 `truncated`；参数超限存成 `{ _truncated: true, preview }`
+- [x] 重写 `query_history`：只返回 user/assistant 正文摘要，工具调用只给名字与成败，不再 `JSON.stringify(events, null, 2)`
+- [x] 新增 `src/memory/history-search.ts`：NFKC 分词、中文二元组模糊评分、按命中位置截取摘要
+- [x] 支持 `days` 跨天回溯、`chatId` 过滤、`query` 关键词检索、`before` 游标分页、`detail` 三档长度
+- [x] 摘要输出硬上限 8000 字符，超预算优先保留最新消息并给出分页提示
+- [x] 新增 `src/skills/output-budget.ts`：所有 skill 输出 12000 字符兜底
+- [x] 新增 `src/model-errors.ts`：上下文超限错误转人话提示
+- [x] 图片附件化：`tool_result` 里的 image base64 落盘 `workspace/.attachments/<日期>/<sha256前16位>.<ext>`，历史只存路径引用；sha256 去重、单张 20MB 上限、文本 data URL 同样替换；工具进度/任务台不再出现 base64
+- [x] 查询分层：`include` 数组取代 `includeTools`，默认 `["qa"]` 只给用户与 AI 的问答对；`["qa","tools"]` 才附带工具名与图片路径，工具原始输出永不返回
+- [x] 新增 `src/memory/history-compact.ts` + `pnpm run compact-history`：旧历史原地压缩（提取图片、按上限截断、丢弃损坏行、dry-run 默认、运行中应用保护）
+- [x] 单测：`history-search` 分词/评分/摘录、`output-budget` 截断、`attachment-store`、`history-compact` 与分层查询；`pnpm test` 95 项全绿
+- [x] 集成测试：`history-store` 写入截断与摘要/分页、图片附件化/旧格式提取、`query_history` 工具与分层、`model-errors` 归一化
+- [x] 真实历史文件回归：90.2 MB / 283 行，默认查询 5090 字符（≤8000）、约 100ms；拷贝压缩 90.2 MB → 0.3 MB、8 张图、丢弃 14 行损坏 JSON
+- [x] 跨渠道统一会话：Telegram / 网页任务台 / StupidIM 默认共享同一段 pi 会话上下文（`STUPID_SHARED_CONTEXT`，默认 `owner`，`0` 可关闭）；history 仍按渠道 chatId 记录
+- [x] 修复网页任务会话 `ephemeral` 每轮 dispose 导致同会话上下文丢失；技能默认 chatId 跟随当前渠道轮次，避免共享会话里把回复/定时任务发错渠道
+- [x] 启动日志与身份提示词补充跨渠道说明；`.env.example` 增加 `STUPID_SHARED_CONTEXT`
+- [x] 提示词缓存优化：persona/profile 从每轮 user message 移入 system prompt（每轮少发 ~390 token 未命中缓存的重复内容），动态内容只留 runtime_context + 用户消息在尾部
+- [x] 单测：`shared-context` 共享键解析、任务台不再 ephemeral；`pnpm test` 103 项全绿
+- [x] 类型检查、构建通过
+- [x] 同步第 18 期教程
 
 ## 第 17 期：任务台会话与工具详情
 
@@ -13,6 +36,10 @@
 - [x] 运行日志同步展示工具参数摘要
 - [x] TaskBoard 单测覆盖会话分组、继续运行与工具详情事件
 - [x] 类型检查、12 项测试、构建通过；本地 mock 模型 + Playwright 核对会话切换、工具详情展开、日志与移动端渲染
+- [x] 修复历史轮次只显示 user message：会话接口下发每轮回复/计划/工具摘要，前端完整渲染每一轮
+- [x] 历史轮次的工具详情按需拉取，点击后自动展开参数与结果
+- [x] 移除含义不清的「新任务」按钮，新建会话统一为单一入口
+- [x] 修复刷新时整屏重播入场动画导致的闪烁
 - [x] 同步教程（第 15 期补会话与工具详情）
 
 ## 第 15 期：局域网任务台

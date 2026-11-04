@@ -190,7 +190,9 @@ async function main(): Promise<void> {
       try {
         const result = await chat({
           chatId: sessionKey,
-          text
+          text,
+          // 定时任务按目标会话隔离，不并入跨渠道共享上下文
+          contextKey: sessionKey
         });
         return {
           ok: true,

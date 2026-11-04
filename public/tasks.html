@@ -787,7 +787,8 @@
     .actions { display: flex; flex-direction: column; gap: 5px; }
     .action {
       display: flex;
-      align-items: flex-start;
+      flex-direction: column;
+      align-items: stretch;
       gap: 8px;
       padding: 8px 10px;
       border: 1px solid var(--border);
@@ -809,6 +810,16 @@
     .action[data-state="error"] { border-color: var(--red-border); }
     .action[data-state="error"] .action-icon { color: var(--red); background: var(--red-soft); }
     .action[data-state="stopped"] .action-icon { color: var(--amber); background: var(--amber-soft); }
+    .action-load {
+      flex-direction: row;
+      align-items: flex-start;
+    }
+    .action-load .action-icon { color: var(--accent); background: var(--accent-soft); }
+    .action-load .action-chevron { transition: transform 0.18s ease; }
+    .action-load:hover .action-chevron { transform: translateY(1px); }
+    .action-load[data-state="loading"] { opacity: .7; cursor: progress; }
+    .action-load[data-state="loading"] .action-chevron { visibility: hidden; }
+    .no-anim { animation: none !important; }
     .action-body { min-width: 0; flex: 1; }
     .action-name { font: 600 11.5px var(--font-mono); color: var(--text); }
     .action-note { font-size: 10.5px; color: var(--text-3); margin-top: 1px; }
@@ -1976,12 +1987,9 @@
             <button class="icon-btn plain" id="paletteBtn" type="button" aria-label="打开命令面板" title="命令面板（⌘K）">
               <svg class="icon"><use href="#i-command"></use></svg>
             </button>
-            <button class="icon-btn plain" id="newSessionBtn" type="button" aria-label="新建会话" title="新建会话">
+            <button class="icon-btn accent" id="newSessionBtn" type="button" aria-label="新建会话" title="新建会话">
               <svg class="icon"><use href="#i-square-plus"></use></svg>
-            </button>
-            <button class="icon-btn accent" id="newTaskBtn" type="button" aria-label="新建任务" title="新建任务">
-              <svg class="icon"><use href="#i-plus"></use></svg>
-              <span class="topbar-label">新任务</span>
+              <span class="topbar-label">新建会话</span>
             </button>
           </div>
         </header>
@@ -2032,8 +2040,7 @@
                   <button class="chip" type="button" data-template="report">📄 Markdown 报告</button>
                   <button class="chip" type="button" data-action="cancel" hidden>■ 取消任务</button>
                   <button class="chip" type="button" data-action="retry" hidden>↻ 重试任务</button>
-                  <button class="chip" type="button" data-action="copy">🔗 复制任务链接</button>
-                  <button class="chip" type="button" data-action="session">🗂 新建会话</button>
+                  <button class="chip" type="button" data-action="copy">🔗 复制会话链接</button>
                 </div>
                 <div class="composer-row">
                   <textarea id="promptInput" rows="1" placeholder="向 Veloce 下达指令，Enter 发送，Shift+Enter 换行" aria-label="任务描述"></textarea>

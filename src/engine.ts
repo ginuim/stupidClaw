@@ -9,9 +9,12 @@ import {
   SessionManager,
   type AgentSession
 } from "@earendil-works/pi-coding-agent";
+import { extractAttachments } from "./memory/attachment-store.js";
 import { appendHistoryEvent } from "./memory/history-store.js";
 import { readPersona } from "./memory/persona-store.js";
 import { readProfileMarkdown } from "./memory/profile-store.js";
+import { resolveSessionKey, resolveSharedContextKey } from "./memory/shared-context.js";
+import { normalizeModelError, PROVIDER_ENV_KEY_MAP } from "./model-errors.js";
 import { resolveSafePath } from "./memory/workspace-path.js";
 import { IDENTITY_PROMPT_LINES } from "./prompt/identity.js";
 import { loadStandardFileSkills } from "./skills/file-skills.js";
@@ -19,6 +22,8 @@ import { createSkillRegistry, type SkillRegistry } from "./skills/registry.js";
 
 export interface ChatInput {
   chatId: string;
+  /** 共享上下文键；不传时按 STUPID_SHARED_CONTEXT 决定，默认所有渠道共用一个会话 */
+  contextKey?: string;
   text: string;
   signal?: AbortSignal;
   onProgress?: (event: ChatProgress) => void;
@@ -85,6 +90,8 @@ interface ChatSession {
   session: AgentSession;
   skillRegistry: SkillRegistry;
   fileSkillNames: string[];
+  /** 当前轮的真实渠道 chatId；共享会话会在不同渠道之间切换 */
+  identity: { chatId: string };
 }
 
 const chatSessions = new Map<string, ChatSession>();
@@ -93,25 +100,6 @@ const DEBUG_ENGINE = process.env.DEBUG_STUPIDCLAW === "1";
 const DEBUG_PROMPT = process.env.DEBUG_PROMPT === "1";
 const WORKSPACE_ROOT = resolveSafePath("workspace");
 let startupConfigLogged = false;
-const PROVIDER_ENV_KEY_MAP: Record<string, string> = {
-  minimax: "MINIMAX_API_KEY",
-  "minimax-cn": "MINIMAX_CN_API_KEY",
-  openai: "OPENAI_API_KEY",
-  anthropic: "ANTHROPIC_API_KEY",
-  google: "GEMINI_API_KEY",
-  groq: "GROQ_API_KEY",
-  openrouter: "OPENROUTER_API_KEY",
-  xai: "XAI_API_KEY",
-  "kimi-coding": "KIMI_API_KEY",
-  huggingface: "HF_TOKEN",
-  ollama: "OLLAMA_BASE_URL",
-  deepseek: "DEEPSEEK_API_KEY",
-  kimi: "MOONSHOT_API_KEY",
-  dashscope: "DASHSCOPE_API_KEY",
-  bigmodel: "ZHIPU_API_KEY",
-  "custom-openai": "CUSTOM_OPENAI_API_KEY",
-  "custom-anthropic": "CUSTOM_ANTHROPIC_API_KEY",
-};
 
 function debugLog(message: string): void {
   if (DEBUG_ENGINE) {
@@ -216,37 +204,30 @@ function stripThinkTags(text: string): string {
   return text.replace(/<think>[\s\S]*?<\/think>/g, "").trim();
 }
 
-function normalizeApiKeyError(error: unknown): Error {
-  const rawMessage = error instanceof Error ? error.message : String(error);
-  const keyMatch = rawMessage.match(/No API key found for ([\w-]+)/i);
-  if (!keyMatch) {
-    return error instanceof Error ? error : new Error(rawMessage);
-  }
-
-  const missingProvider = keyMatch[1];
-  const configuredModel = process.env.STUPID_MODEL ?? "";
-  const configuredProvider = configuredModel.includes(":") ? configuredModel.split(":")[0] : "";
-
-  if (configuredProvider && configuredProvider !== missingProvider) {
-    const configuredKey = PROVIDER_ENV_KEY_MAP[configuredProvider] ?? `${configuredProvider.toUpperCase()}_API_KEY`;
-    return new Error(
-      `当前 STUPID_MODEL=${configuredModel}，但运行时提示缺少 ${missingProvider} 的 API Key。` +
-        `这通常表示已回退到默认 provider。请确认 ${configuredKey} 已正确配置，且 STUPID_MODEL 的 provider/model_id 拼写正确。`
-    );
-  }
-
-  const missingKey = PROVIDER_ENV_KEY_MAP[missingProvider];
-  if (missingKey) {
-    return new Error(`缺少 ${missingProvider} 的 API Key，请在 .env 中配置 ${missingKey}。`);
-  }
-  return new Error(`缺少 ${missingProvider} 的 API Key，请检查 .env 中对应 provider 的密钥配置。`);
-}
-
-function buildStaticSystemPrompt(fileSkillsPrompt: string): string {
+function buildStaticSystemPrompt(
+  fileSkillsPrompt: string,
+  persona: string,
+  profile: string
+): string {
   const lines: string[] = [...IDENTITY_PROMPT_LINES];
   if (fileSkillsPrompt.trim()) {
     lines.push("", "<file_skills>", fileSkillsPrompt.trim(), "</file_skills>");
   }
+  // persona 与长期记忆 profile 都是稳定内容，放进 system prompt 只付一次钱，
+  // 后续轮次命中前缀缓存；修改后新会话生效（与 update_profile 的提示一致）。
+  lines.push(
+    "",
+    "以下是你的人设定义，必须严格遵守：",
+    "<persona>",
+    persona.trim(),
+    "</persona>",
+    "",
+    "以下是长期记忆 profile.md，请优先遵守并引用其中稳定事实。",
+    "",
+    "<profile>",
+    profile.trim(),
+    "</profile>"
+  );
   return lines.join("\n");
 }
 
@@ -470,6 +451,7 @@ async function createChatSession(chatId: string): Promise<ChatSession | null> {
           selectedModelId: model.id,
           selectedBaseUrl: model.baseUrl,
           workspaceRoot: WORKSPACE_ROOT,
+          sharedContext: resolveSharedContextKey() ?? "(disabled)",
           debugEnabled: DEBUG_ENGINE
         },
         null,
@@ -479,8 +461,11 @@ async function createChatSession(chatId: string): Promise<ChatSession | null> {
   }
 
   fs.mkdirSync(WORKSPACE_ROOT, { recursive: true });
+  const [persona, profile] = await Promise.all([readPersona(), readProfileMarkdown()]);
+  // 共享会话可能被不同渠道复用，技能默认 chatId 必须跟着当前轮走。
+  const identity = { chatId };
   const skillRegistry = createSkillRegistry({
-    getDefaultChatId: () => chatId
+    getDefaultChatId: () => identity.chatId
   });
 
   const fileSkills = loadStandardFileSkills();
@@ -494,7 +479,7 @@ async function createChatSession(chatId: string): Promise<ChatSession | null> {
     noSkills: true,
     noPromptTemplates: true,
     noThemes: true,
-    systemPromptOverride: () => buildStaticSystemPrompt(fileSkillsPrompt),
+    systemPromptOverride: () => buildStaticSystemPrompt(fileSkillsPrompt, persona, profile),
     appendSystemPromptOverride: () => []
   });
   await loader.reload();
@@ -517,17 +502,18 @@ async function createChatSession(chatId: string): Promise<ChatSession | null> {
       resourceLoader: loader
     }));
   } catch (error) {
-    throw normalizeApiKeyError(error);
+    throw normalizeModelError(error);
   }
 
   debugLog(`chat session created with model=${model.provider}/${model.id}`);
-  return { session, skillRegistry, fileSkillNames };
+  return { session, skillRegistry, fileSkillNames, identity };
 }
 
-async function getChatSession(chatId: string): Promise<ChatSession | null> {
-  const existing = chatSessions.get(chatId);
+async function getChatSession(sessionKey: string, chatId: string): Promise<ChatSession | null> {
+  const existing = chatSessions.get(sessionKey);
   if (existing) {
-    debugLog(`reuse session for chatId=${chatId}`);
+    existing.identity.chatId = chatId;
+    debugLog(`reuse session key=${sessionKey} chatId=${chatId}`);
     return existing;
   }
 
@@ -535,8 +521,8 @@ async function getChatSession(chatId: string): Promise<ChatSession | null> {
   if (!created) {
     return null;
   }
-  chatSessions.set(chatId, created);
-  debugLog(`store new session for chatId=${chatId}`);
+  chatSessions.set(sessionKey, created);
+  debugLog(`store new session key=${sessionKey} chatId=${chatId}`);
   return created;
 }
 
@@ -548,8 +534,6 @@ function safeAppend(event: Parameters<typeof appendHistoryEvent>[0]): void {
 }
 
 async function buildTurnPrompt(chatId: string, text: string): Promise<string> {
-  const persona = await readPersona();
-  const profile = await readProfileMarkdown();
   const now = new Date();
   const nowIso = now.toISOString();
   const nowLocal = now.toLocaleString("zh-CN", { hour12: false });
@@ -563,26 +547,15 @@ async function buildTurnPrompt(chatId: string, text: string): Promise<string> {
     `now_local=${nowLocal}`,
     "</runtime_context>",
     "",
-    "以下是你的人设定义，必须严格遵守：",
-    "<persona>",
-    persona.trim(),
-    "</persona>",
-    "",
-    "你正在和同一个用户持续对话。以下是长期记忆 profile.md，请优先遵守并引用其中稳定事实。",
-    "",
-    "<profile>",
-    profile.trim(),
-    "</profile>",
-    "",
     "<user_message>",
     text,
     "</user_message>"
   ].join("\n");
 }
 
-async function chatWithPi(input: ChatInput): Promise<string | null> {
+async function chatWithPi(input: ChatInput, sessionKey: string): Promise<string | null> {
   const { chatId, text, signal, onProgress, artifactDirectory, strict } = input;
-  const chatSession = await getChatSession(chatId);
+  const chatSession = await getChatSession(sessionKey, chatId);
   signal?.throwIfAborted();
   if (!chatSession) {
     if (strict) throw new Error("模型不可用，请检查 STUPID_MODEL 与模型配置。");
@@ -655,7 +628,9 @@ async function chatWithPi(input: ChatInput): Promise<string | null> {
     }
 
     if (event.type === "tool_execution_end") {
-      const result = summarizeToolPayload(serializeToolValue(event.result), "结果", TOOL_RESULT_MAX);
+      // 图片等二进制先落到附件目录，进度与历史里只留路径引用，避免 base64 撑爆记录。
+      const recorded = extractAttachments(event.result ?? null);
+      const result = summarizeToolPayload(serializeToolValue(recorded.value), "结果", TOOL_RESULT_MAX);
       onProgress?.({
         type: "tool_finished", tool: event.toolName, callId: event.toolCallId, isError: event.isError,
         result: result.text, truncated: result.truncated
@@ -667,7 +642,11 @@ async function chatWithPi(input: ChatInput): Promise<string | null> {
         type: "tool_result",
         callId: event.toolCallId,
         tool: event.toolName,
-        result: JSON.stringify(event.result ?? null),
+        result: recorded.value,
+        attachments:
+          recorded.attachments.length > 0
+            ? recorded.attachments.map((attachment) => attachment.path)
+            : undefined,
         isError: event.isError
       });
     }
@@ -691,7 +670,7 @@ async function chatWithPi(input: ChatInput): Promise<string | null> {
       signal?.throwIfAborted();
     } catch (error) {
       signal?.throwIfAborted();
-      const modelError = normalizeApiKeyError(error);
+      const modelError = normalizeModelError(error);
       if (strict) throw modelError;
       return `模型调用失败：${modelError.message}`;
     }
@@ -701,7 +680,7 @@ async function chatWithPi(input: ChatInput): Promise<string | null> {
   }
 
   if (assistantError) {
-    const modelError = normalizeApiKeyError(new Error(assistantError));
+    const modelError = normalizeModelError(new Error(assistantError));
     if (strict) throw modelError;
     return `模型调用失败：${modelError.message}`;
   }
@@ -756,26 +735,29 @@ function extractAssistantText(message: unknown): string {
 }
 
 export async function chat(input: ChatInput): Promise<ChatOutput> {
-  const previous = chatTurns.get(input.chatId);
-  const turn = (previous ? previous.catch(() => {}) : Promise.resolve()).then(() => runChat(input));
-  chatTurns.set(input.chatId, turn);
+  const sessionKey = resolveSessionKey(input.chatId, input.contextKey);
+  const previous = chatTurns.get(sessionKey);
+  const turn = (previous ? previous.catch(() => {}) : Promise.resolve()).then(() =>
+    runChat(input, sessionKey)
+  );
+  chatTurns.set(sessionKey, turn);
   try {
     return await turn;
   } finally {
-    if (chatTurns.get(input.chatId) === turn) {
-      chatTurns.delete(input.chatId);
+    if (chatTurns.get(sessionKey) === turn) {
+      chatTurns.delete(sessionKey);
       if (input.ephemeral) {
-        const session = chatSessions.get(input.chatId);
-        chatSessions.delete(input.chatId);
+        const session = chatSessions.get(sessionKey);
+        chatSessions.delete(sessionKey);
         session?.session.dispose();
       }
     }
   }
 }
 
-async function runChat(input: ChatInput): Promise<ChatOutput> {
+async function runChat(input: ChatInput, sessionKey: string): Promise<ChatOutput> {
   input.signal?.throwIfAborted();
-  debugLog(`chat start chatId=${input.chatId}`);
+  debugLog(`chat start chatId=${input.chatId} sessionKey=${sessionKey}`);
   await appendHistoryEvent({
     ts: new Date().toISOString(),
     chatId: input.chatId,
@@ -784,7 +766,7 @@ async function runChat(input: ChatInput): Promise<ChatOutput> {
     text: input.text
   });
 
-  const piReply = await chatWithPi(input);
+  const piReply = await chatWithPi(input, sessionKey);
   const replyText = piReply ?? fallbackReply(input.text);
   if (!piReply) {
     debugLog("fallback reply used because piReply is null");

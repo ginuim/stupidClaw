@@ -16,9 +16,10 @@
     "build": "tsc",
     "release": "npm version patch && npm publish --auth-type=web",
     "prepublishOnly": "pnpm run build",
-    "test": "node --import tsx --test src/**/*.test.ts",
+    "test": "node --import tsx --test \"src/**/*.test.ts\"",
     "typecheck": "tsc --noEmit",
-    "build:exe": "bun build ./src/index.ts --compile --outfile ./dist/stupidclaw"
+    "build:exe": "bun build ./src/index.ts --compile --outfile ./dist/stupidclaw",
+    "compact-history": "node --import tsx scripts/compact-history.ts"
   },
   "devDependencies": {
     "@types/node": "^24.5.2",
