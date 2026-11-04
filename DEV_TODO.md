@@ -25,6 +25,7 @@
 - [x] 提示词缓存优化：persona/profile 从每轮 user message 移入 system prompt（每轮少发 ~390 token 未命中缓存的重复内容），动态内容只留 runtime_context + 用户消息在尾部
 - [x] 单测：`shared-context` 共享键解析、任务台不再 ephemeral；`pnpm test` 103 项全绿
 - [x] 类型检查、构建通过
+- [x] 任务台运行日志样式收口：工具参数/结果默认收起，点击行首箭头在原位展开到下方，去掉详情块固定高度；展开状态按事件 seq 记忆，轮询刷新与切换标签页后保持
 - [x] 同步第 18 期教程
 
 ## 第 17 期：任务台会话与工具详情

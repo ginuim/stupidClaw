@@ -882,10 +882,33 @@
       font: 10.5px/1.6 var(--font-mono);
       white-space: pre-wrap;
       overflow-wrap: anywhere;
-      max-height: 200px;
-      overflow: auto;
     }
     .log-detail .detail-warning { display: block; margin-top: 4px; font-family: var(--font-sans); color: var(--amber); }
+    .log-gutter {
+      flex: 0 0 auto;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 14px;
+      min-height: 1.7em;
+    }
+    .log-toggle {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 14px;
+      height: 14px;
+      padding: 0;
+      border: 0;
+      border-radius: 4px;
+      background: transparent;
+      color: var(--term-muted);
+      cursor: pointer;
+    }
+    .log-toggle:hover { color: var(--term-text); background: rgba(255, 255, 255, 0.09); }
+    .log-toggle:focus-visible { outline: 2px solid #60a5fa; outline-offset: 1px; }
+    .log-toggle .log-toggle-icon { width: 11px; height: 11px; transition: transform 0.16s ease; }
+    .log-toggle[data-open="true"] .log-toggle-icon { transform: rotate(90deg); }
     .turn-index { font: 9.5px var(--font-mono); color: var(--text-3); padding: 0 4px; border: 1px solid var(--border); border-radius: 5px; }
     .action[data-expandable="false"] .action-chevron { visibility: hidden; }
 
@@ -1770,6 +1793,9 @@
     html[data-layout="compact"] .ws-actions,
     html[data-layout="compact"] .statusbar { display: none; }
     html[data-layout="compact"] .ws-head { min-height: 44px; padding: 4px 10px; }
+    html[data-layout="compact"] .log-gutter { width: 22px; min-height: 22px; }
+    html[data-layout="compact"] .log-toggle { width: 22px; height: 22px; }
+    html[data-layout="compact"] .log-toggle .log-toggle-icon { width: 13px; height: 13px; }
     html[data-layout="compact"] .ws-title { font-size: 11px; }
     html[data-layout="compact"] .screen-scroll { padding: 9px; gap: 9px; }
     html[data-layout="compact"] .card { padding: 11px; }
