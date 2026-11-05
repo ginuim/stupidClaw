@@ -1,6 +1,6 @@
 import { startGateway } from "../gateway.js";
 import type { MessageHandler } from "./index.js";
-import { sendMessage, sendChatAction } from "./polling.js";
+import { sendMessage, sendChatAction, telegramProgress } from "./polling.js";
 
 interface TelegramUpdate {
   update_id: number;
@@ -77,6 +77,7 @@ export async function runWebhookMode(
           chatId: String(chatId),
           text,
           reply: (replyText) => sendMessage(token, String(chatId), replyText),
+          sendProgress: telegramProgress(token, String(chatId)),
           sendChatAction: () => sendChatAction(token, String(chatId))
         });
       }

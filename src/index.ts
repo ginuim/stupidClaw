@@ -6,9 +6,12 @@ import dotenv from "dotenv";
 import { startCronScheduler } from "./cron.js";
 import { chat } from "./engine.js";
 import { isHistoryEmpty } from "./memory/history-store.js";
-import { ensureWorkspaceDirs } from "./memory/workspace-path.js";
+import { ensureWorkspaceDirs, resolveSafePath } from "./memory/workspace-path.js";
 import { createSkillRegistry } from "./skills/registry.js";
 import { startTransport } from "./transport/index.js";
+import { reportImProgress } from "./transport/progress.js";
+import { TaskBoard } from "./tasks/task-board.js";
+import { startTaskServer } from "./tasks/server.js";
 
 // 解析命令行参数，支持 --config 指定 .env 路径
 const args = process.argv.slice(2);
@@ -119,6 +122,19 @@ async function main(): Promise<void> {
   ensureWorkspaceDirs();
   registerShutdownHooks();
 
+  let board: TaskBoard | undefined;
+  if (process.env.STUPID_TASK_TOKEN) {
+    const host = process.env.STUPID_TASK_HOST || "127.0.0.1";
+    const port = Number(process.env.STUPID_TASK_PORT || "8788");
+    if (!Number.isInteger(port) || port < 1 || port > 65535) {
+      throw new Error("STUPID_TASK_PORT 必须是 1 到 65535 的端口号。");
+    }
+    board = new TaskBoard(resolveSafePath("tasks"), resolveSafePath("workspace"), chat);
+    await startTaskServer(board, { host, port, token: process.env.STUPID_TASK_TOKEN });
+    console.log(`[boot] 任务台已监听 ${host}:${port}，打开主机地址的 /tasks`);
+  }
+  const progressMode = process.env.STUPID_IM_PROGRESS ?? "milestones";
+
   const token = process.env.TELEGRAM_BOT_TOKEN;
   if (!token) {
     console.warn("[warn] TELEGRAM_BOT_TOKEN 未配置，Telegram 轮询和定时任务不会启动。");
@@ -192,6 +208,8 @@ async function main(): Promise<void> {
   }
 
   await startTransport(token, async (message) => {
+    const progress = reportImProgress(message, progressMode);
+    let status = "处理失败。";
     message.sendChatAction().catch(() => {});
     const typingInterval = setInterval(() => {
       message.sendChatAction().catch(() => {});
@@ -211,17 +229,28 @@ async function main(): Promise<void> {
         ].join("\n");
       }
 
-      const result = await chat({
+      const input = {
         chatId: message.chatId,
         text,  // 使用可能被修改过的 text
-      });
-      await message.reply(result.replyText);
+        onProgress: progress?.update
+      };
+      if (board) {
+        const task = await board.submit(message.text, { im: input }).completion;
+        status = task.status === "cancelled" ? "任务已取消。" : status;
+        await message.reply(task.result ?? task.error ?? status);
+        if (task.status === "completed") status = "处理完成。";
+      } else {
+        const result = await chat(input);
+        await message.reply(result.replyText);
+        status = "处理完成。";
+      }
       const updateIdText = message.updateId === undefined ? "-" : String(message.updateId);
       console.log(
         `[ok] chatId=${message.chatId} updateId=${updateIdText} text="${message.text}"`
       );
     } finally {
       clearInterval(typingInterval);
+      progress?.finish(status);
     }
   }, async (chatId, send) => {
     // 首次连接打招呼

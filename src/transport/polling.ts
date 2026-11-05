@@ -212,6 +212,22 @@ export async function sendChatAction(
   });
 }
 
+export function telegramProgress(token: string, chatId: string) {
+  let messageId: number | undefined;
+  return async (_id: string, text: string): Promise<void> => {
+    const response = await fetch(buildApiUrl(token, messageId ? "editMessageText" : "sendMessage"), {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ chat_id: chatId, message_id: messageId, text, disable_notification: true }),
+      signal: AbortSignal.timeout(5000)
+    });
+    if (response.ok && !messageId) {
+      const body = await response.json() as { result?: { message_id: number } };
+      messageId = body.result?.message_id;
+    }
+  };
+}
+
 export async function sendMessage(
   token: string,
   chatId: string,

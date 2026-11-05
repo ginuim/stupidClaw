@@ -1,0 +1,115 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>StupidClaw · 任务台</title>
+  <style>
+    :root { color-scheme: light; font: 16px/1.55 system-ui, sans-serif; color: #202b23; background: #f1f3ef; }
+    * { box-sizing: border-box; }
+    [hidden] { display: none !important; }
+    body { margin: 0; }
+    header, main { max-width: 1100px; margin: auto; padding: 24px 16px; }
+    header { display: flex; align-items: center; justify-content: space-between; gap: 12px; border-bottom: 1px solid #d6ddd4; }
+    header strong { letter-spacing: .04em; }
+    header small { color: #526052; }
+    h1, h2, h3, p { margin: 0; }
+    h1 { font-size: clamp(2rem, 5vw, 3.2rem); line-height: 1.15; }
+    h2 { font-size: 1.25rem; }
+    h3 { font-size: 1rem; }
+    .muted { color: #526052; }
+    .hero { margin: 8px 0 24px; }
+    .hero p { margin-top: 8px; }
+    .panel, dialog { border: 1px solid #d6ddd4; background: #fff; border-radius: 16px; padding: 18px; }
+    .stack { display: grid; gap: 16px; }
+    .grid { display: grid; gap: 16px; align-items: start; }
+    .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+    .spread { justify-content: space-between; }
+    #compose { margin-bottom: 16px; }
+    form { max-width: 100%; }
+    #login { max-width: 450px; }
+    input, textarea, button { font: inherit; }
+    input, textarea { width: 100%; padding: 10px 12px; border-radius: 8px; border: 1px solid #788779; color: inherit; }
+    textarea { resize: vertical; }
+    button { cursor: pointer; min-height: 44px; padding: 8px 13px; border-radius: 8px; border: 1px solid #788779; background: white; color: #202b23; }
+    button.primary { color: white; background: #23543c; border-color: #23543c; font-weight: 650; }
+    button:hover:not(:disabled) { box-shadow: inset 0 0 0 1px currentColor; }
+    button:disabled { opacity: .65; cursor: default; }
+    :focus-visible { outline: 3px solid #086d9a; outline-offset: 3px; }
+    ul, ol { margin: 0; padding: 0; list-style: none; }
+    #task-list { display: grid; gap: 6px; max-height: 50vh; overflow: auto; padding: 4px; margin: -4px; }
+    .task { width: 100%; text-align: left; border-color: #d6ddd4; overflow-wrap: anywhere; }
+    .task[aria-current="true"] { border-color: #23543c; background: #edf6ef; }
+    .pill { display: inline-block; font-size: .8rem; padding: 1px 8px; color: #3f4d41; background: #eef1ec; border-radius: 12px; white-space: nowrap; }
+    .pill[data-status="completed"], .pill[data-status="running"] { background: #e3f2e8; color: #174831; }
+    .pill[data-status="failed"] { background: #fce9e4; color: #8b321e; }
+    .pill[data-status="cancelling"] { background: #fff0cc; color: #614600; }
+    .meta { font-size: .83rem; }
+    #timeline li, #files li { padding: 8px 0; border-bottom: 1px solid #e5eae3; overflow-wrap: anywhere; }
+    #timeline { max-height: 350px; overflow: auto; }
+    pre { margin: 0; font: inherit; white-space: pre-wrap; overflow-wrap: anywhere; }
+    .error { color: #8b321e; }
+    dialog { width: min(720px, calc(100% - 24px)); max-height: 85dvh; color: inherit; }
+    dialog::backdrop { background: #19251bbb; }
+    @media (min-width: 760px) {
+      header, main { padding-inline: 32px; }
+      .grid { grid-template-columns: minmax(220px, 30%) minmax(0, 1fr); }
+      .panel { padding: 22px; }
+    }
+  </style>
+  <script src="/tasks.js" defer></script>
+</head>
+<body>
+  <header>
+    <div><strong>StupidClaw</strong> <small>／ 局域网</small></div>
+    <div class="row"><small id="connection" role="status">未连接</small><button id="disconnect" hidden>退出</button></div>
+  </header>
+  <main>
+    <div class="hero">
+      <h1>任务台</h1>
+      <p class="muted">发起任务，查看 Agent 的执行进度和交付文件。</p>
+    </div>
+    <p class="error" id="error" role="alert"></p>
+    <form id="login" class="panel stack">
+      <label for="token">访问密钥</label>
+      <input id="token" type="password" autocomplete="off" required>
+      <div><button class="primary">连接任务台</button></div>
+    </form>
+    <div id="board" hidden>
+      <form id="compose" class="panel stack">
+        <label for="task-text"><strong>新任务</strong></label>
+        <textarea id="task-text" rows="3" maxlength="12000" placeholder="例如，整理工作目录里的材料，生成一份 Markdown 摘要。" required></textarea>
+        <div><button class="primary">提交任务</button></div>
+      </form>
+      <div class="grid">
+        <section class="panel stack" aria-labelledby="tasks-heading">
+          <h2 id="tasks-heading">任务列表</h2>
+          <p id="empty-list" class="muted">还没有任务。</p>
+          <ul id="task-list"></ul>
+        </section>
+        <section id="detail" class="panel stack" aria-labelledby="detail-heading">
+          <div class="row spread">
+            <h2 id="detail-heading">执行详情</h2>
+            <div class="row">
+              <span id="status" class="pill" hidden></span>
+              <button id="cancel" hidden>取消任务</button>
+              <button id="retry" hidden>重试</button>
+            </div>
+          </div>
+          <p class="muted" id="empty-detail">选择一个任务查看详情。</p>
+          <div id="task-info" class="stack" hidden>
+            <pre id="prompt"></pre>
+            <div id="result-section" class="stack" hidden><h3>结果</h3><pre id="result"></pre></div>
+            <div class="stack"><h3>制品</h3><p id="empty-files" class="muted">暂无交付文件。</p><ul id="files"></ul></div>
+            <div class="stack"><h3>执行时间线</h3><ol id="timeline"></ol></div>
+          </div>
+        </section>
+      </div>
+    </div>
+  </main>
+  <dialog id="preview" aria-labelledby="preview-name">
+    <div class="row spread"><h2 id="preview-name">预览</h2><button id="close-preview">关闭</button></div>
+    <pre id="preview-content"></pre>
+  </dialog>
+</body>
+</html>

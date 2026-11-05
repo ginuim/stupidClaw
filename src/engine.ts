@@ -20,7 +20,16 @@ import { createSkillRegistry, type SkillRegistry } from "./skills/registry.js";
 export interface ChatInput {
   chatId: string;
   text: string;
+  signal?: AbortSignal;
+  onProgress?: (event: ChatProgress) => void;
+  artifactDirectory?: string;
+  strict?: boolean;
+  ephemeral?: boolean;
 }
+
+export type ChatProgress =
+  | { type: "plan"; text: string }
+  | { type: "tool_started" | "tool_finished"; tool: string; callId: string; isError?: boolean };
 
 export interface ChatOutput {
   replyText: string;
@@ -33,6 +42,7 @@ interface ChatSession {
 }
 
 const chatSessions = new Map<string, ChatSession>();
+const chatTurns = new Map<string, Promise<ChatOutput>>();
 const DEBUG_ENGINE = process.env.DEBUG_STUPIDCLAW === "1";
 const DEBUG_PROMPT = process.env.DEBUG_PROMPT === "1";
 const WORKSPACE_ROOT = resolveSafePath("workspace");
@@ -294,10 +304,11 @@ async function createModelRegistry() {
   // DeepSeek 官方（OpenAI 兼容）
   if (process.env.DEEPSEEK_API_KEY) {
     registry.registerProvider("deepseek", {
-      baseUrl: "https://api.deepseek.com/v1",
+      baseUrl: (process.env.DEEPSEEK_BASE_URL || "https://api.deepseek.com/v1").replace(/\/+$/, ""),
       apiKey: process.env.DEEPSEEK_API_KEY,
       api: "openai-completions",
       models: [
+        { id: "deepseek-flash", compat: { thinkingFormat: "deepseek" }, name: "DeepSeek V4.1 Flash", reasoning: true, input: ["text", "image"], cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, contextWindow: 1000000, maxTokens: 8192, thinkingLevelMap: { minimal: "low", low: "low", medium: "high", high: "high", xhigh: "high", max: "max" } },
         { id: "deepseek-chat", name: "DeepSeek Chat (V3)", reasoning: false, input: ["text"], cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, contextWindow: 65536, maxTokens: 8192 },
         { id: "deepseek-reasoner", name: "DeepSeek Reasoner (R1)", reasoning: true, input: ["text"], cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, contextWindow: 65536, maxTokens: 8192 },
       ],
@@ -442,6 +453,11 @@ async function createChatSession(chatId: string): Promise<ChatSession | null> {
   });
   await loader.reload();
 
+  const thinkingLevel = process.env.STUPID_THINKING_LEVEL || "off";
+  if (!["off", "minimal", "low", "medium", "high", "xhigh", "max"].includes(thinkingLevel)) {
+    throw new Error(`Invalid STUPID_THINKING_LEVEL: ${thinkingLevel}`);
+  }
+
   let session: AgentSession;
   try {
     ({ session } = await createAgentSession({
@@ -451,7 +467,7 @@ async function createChatSession(chatId: string): Promise<ChatSession | null> {
       sessionManager: SessionManager.inMemory(),
       tools: ["read", "bash", "edit", "write", ...skillRegistry.all.map((skill) => skill.tool.name)],
       customTools: skillRegistry.all.map((skill) => skill.tool),
-      thinkingLevel: "off",
+      thinkingLevel: thinkingLevel as "off" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max",
       resourceLoader: loader
     }));
   } catch (error) {
@@ -518,16 +534,28 @@ async function buildTurnPrompt(chatId: string, text: string): Promise<string> {
   ].join("\n");
 }
 
-async function chatWithPi(chatId: string, text: string): Promise<string | null> {
+async function chatWithPi(input: ChatInput): Promise<string | null> {
+  const { chatId, text, signal, onProgress, artifactDirectory, strict } = input;
   const chatSession = await getChatSession(chatId);
+  signal?.throwIfAborted();
   if (!chatSession) {
+    if (strict) throw new Error("模型不可用，请检查 STUPID_MODEL 与模型配置。");
     return null;
   }
 
   let replyBuffer = "";
   let receivedDelta = false;
+  let firstTool = true;
+  let assistantError = "";
+  const abort = () => {
+    void chatSession.session.abort().catch((error) => console.error("[error] abort failed:", error));
+  };
 
   const unsubscribe = chatSession.session.subscribe((event) => {
+    if (event.type === "agent_start" && signal?.aborted) abort();
+    if (event.type === "message_end" && event.message.role === "assistant") {
+      assistantError = event.message.errorMessage ?? "";
+    }
     if (
       event.type === "message_update" &&
       event.assistantMessageEvent.type === "text_delta"
@@ -558,6 +586,12 @@ async function chatWithPi(chatId: string, text: string): Promise<string | null> 
       return;
     }
     if (event.type === "tool_execution_start") {
+      if (firstTool) {
+        firstTool = false;
+        const plan = stripThinkTags(replyBuffer).trim().slice(0, 500);
+        if (plan) onProgress?.({ type: "plan", text: plan });
+      }
+      onProgress?.({ type: "tool_started", tool: event.toolName, callId: event.toolCallId });
       safeAppend({
         ts: new Date().toISOString(),
         chatId,
@@ -573,6 +607,9 @@ async function chatWithPi(chatId: string, text: string): Promise<string | null> 
     }
 
     if (event.type === "tool_execution_end") {
+      onProgress?.({
+        type: "tool_finished", tool: event.toolName, callId: event.toolCallId, isError: event.isError
+      });
       safeAppend({
         ts: new Date().toISOString(),
         chatId,
@@ -586,31 +623,44 @@ async function chatWithPi(chatId: string, text: string): Promise<string | null> 
   });
 
   try {
-    const prompt = await buildTurnPrompt(chatId, text);
+    const instructions = [
+      onProgress && "若要调用工具完成多步任务，请先用一句面向用户的话说明接下来会做什么，再在同一轮开始执行。",
+      artifactDirectory && `若用户需要交付文件，请把最终制品保存到工作目录下的 ${artifactDirectory}/，并在最终回复里说明。`
+    ].filter(Boolean);
+    const basePrompt = await buildTurnPrompt(chatId, text);
+    const prompt = [...instructions, basePrompt].join("\n\n");
     debugPromptLog(chatId, prompt);
     debugToolsLog(chatSession.session, chatSession.skillRegistry, chatSession.fileSkillNames);
     try {
-      await chatSession.session.prompt(prompt);
+      signal?.throwIfAborted();
+      const execution = chatSession.session.prompt(prompt);
+      signal?.addEventListener("abort", abort, { once: true });
+      if (signal?.aborted) abort();
+      await execution;
+      signal?.throwIfAborted();
     } catch (error) {
       throw normalizeApiKeyError(error);
     }
   } finally {
+    signal?.removeEventListener("abort", abort);
     unsubscribe();
   }
 
+  if (strict && assistantError) throw normalizeApiKeyError(new Error(assistantError));
   const directReply = stripThinkTags(replyBuffer);
   if (directReply) {
     return directReply;
   }
 
+  if (strict) throw new Error("模型执行结束，但没有返回结果。");
   const stateReply = stripThinkTags(extractLatestAssistantReply(chatSession.session));
   if (stateReply) {
     return stateReply;
   }
 
-  const assistantError = extractLatestAssistantError(chatSession.session);
-  if (assistantError) {
-    return `模型调用失败：${assistantError}`;
+  const stateError = extractLatestAssistantError(chatSession.session);
+  if (stateError) {
+    return `模型调用失败：${stateError}`;
   }
 
   return null;
@@ -688,6 +738,25 @@ function extractAssistantText(message: unknown): string {
 }
 
 export async function chat(input: ChatInput): Promise<ChatOutput> {
+  const previous = chatTurns.get(input.chatId);
+  const turn = (previous ? previous.catch(() => {}) : Promise.resolve()).then(() => runChat(input));
+  chatTurns.set(input.chatId, turn);
+  try {
+    return await turn;
+  } finally {
+    if (chatTurns.get(input.chatId) === turn) {
+      chatTurns.delete(input.chatId);
+      if (input.ephemeral) {
+        const session = chatSessions.get(input.chatId);
+        chatSessions.delete(input.chatId);
+        session?.session.dispose();
+      }
+    }
+  }
+}
+
+async function runChat(input: ChatInput): Promise<ChatOutput> {
+  input.signal?.throwIfAborted();
   debugLog(`chat start chatId=${input.chatId}`);
   await appendHistoryEvent({
     ts: new Date().toISOString(),
@@ -697,7 +766,7 @@ export async function chat(input: ChatInput): Promise<ChatOutput> {
     text: input.text
   });
 
-  const piReply = await chatWithPi(input.chatId, input.text);
+  const piReply = await chatWithPi(input);
   const replyText = piReply ?? fallbackReply(input.text);
   if (!piReply) {
     debugLog("fallback reply used because piReply is null");

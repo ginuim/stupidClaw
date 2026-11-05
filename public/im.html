@@ -306,6 +306,8 @@
       return 'user_' + Math.random().toString(36).substring(2, 9);
     }
 
+    const progressBubbles = new Map();
+
     function addMessage(text, sender) {
       const msgDiv = document.createElement('div');
       msgDiv.className = `message ${sender}`;
@@ -317,6 +319,7 @@
       msgDiv.appendChild(bubble);
       chatWindow.appendChild(msgDiv);
       scrollToBottom();
+      return bubble;
     }
 
     function scrollToBottom() {
@@ -375,6 +378,14 @@
           const data = JSON.parse(event.data);
           if (data.type === 'action' && data.action === 'typing') {
             showTyping();
+          } else if (data.type === 'progress') {
+            const bubble = progressBubbles.get(data.id);
+            if (bubble) {
+              bubble.textContent = data.text;
+            } else {
+              progressBubbles.set(data.id, addMessage(data.text, 'bot'));
+              if (progressBubbles.size > 100) progressBubbles.delete(progressBubbles.keys().next().value);
+            }
           } else if (data.type === 'message') {
             hideTyping();
             addMessage(data.text, 'bot');

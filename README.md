@@ -11,6 +11,7 @@
 - [快速上手指南](docs/getting-started.md)
 - [模型配置指南](docs/models.md)
 - [常见故障排查](docs/troubleshooting.md)
+- [局域网任务台](StupidClaw-第15期-局域网任务台.md)
 
 ## 项目边界
 

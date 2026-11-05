@@ -97,6 +97,11 @@ export function startStupidIM(
               ws.send(JSON.stringify({ type: "message", text: replyText }));
             }
           },
+          sendProgress: async (id, progress) => {
+            if (ws.readyState === ws.OPEN) {
+              ws.send(JSON.stringify({ type: "progress", id, text: progress }));
+            }
+          },
           sendChatAction: async () => {
             if (ws.readyState === ws.OPEN) {
               ws.send(JSON.stringify({ type: "action", action: "typing" }));

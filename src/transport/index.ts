@@ -1,4 +1,4 @@
-import { getUpdates, sendMessage, sendChatAction } from "./polling.js";
+import { getUpdates, sendMessage, sendChatAction, telegramProgress } from "./polling.js";
 import { runWebhookMode } from "./webhook.js";
 import { startStupidIM } from "./stupid-im.js";
 
@@ -8,6 +8,7 @@ export interface IncomingMessage {
   text: string;
   reply: (text: string) => Promise<void>;
   sendChatAction: () => Promise<void>;
+  sendProgress?: (id: string, text: string) => Promise<void>;
 }
 
 export type MessageHandler = (message: IncomingMessage) => Promise<void>;
@@ -33,6 +34,7 @@ async function runPollingMode(
           chatId: message.chatId,
           text: message.text,
           reply: (text) => sendMessage(token, message.chatId, text),
+          sendProgress: telegramProgress(token, message.chatId),
           sendChatAction: () => sendChatAction(token, message.chatId)
         });
       }
