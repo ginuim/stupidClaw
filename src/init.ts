@@ -1,9 +1,11 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
+import fsp from "node:fs/promises";
 import path from "node:path";
 import { confirm, input, password, select } from "@inquirer/prompts";
 import pc from "picocolors";
 import { PROVIDERS, type InitProvider, type ProviderValue } from "./init-providers.js";
+import { BUILTIN_PERSONAS } from "./memory/persona-store.js";
 
 type SelectChoice = {
   value: string;
@@ -221,6 +223,50 @@ function buildEnvContent(fields: {
   return lines.join("\n");
 }
 
+async function choosePersona(destDir: string): Promise<string> {
+  // 扫描 .stupidClaw/personas/ 下的自定义人设
+  const personasDir = path.resolve(destDir, ".stupidClaw", "personas");
+  let customPersonas: { name: string; filePath: string }[] = [];
+  try {
+    const entries = await fsp.readdir(personasDir);
+    for (const entry of entries) {
+      if (entry === "current.md" || !entry.endsWith(".md")) continue;
+      customPersonas.push({
+        name: path.basename(entry, ".md"),
+        filePath: path.join(personasDir, entry),
+      });
+    }
+  } catch {
+    // 目录不存在或无法读取，忽略
+  }
+
+  const choices: { value: string; name: string }[] = [
+    ...BUILTIN_PERSONAS.map((p, i) => ({
+      value: `builtin:${i}`,
+      name: `${p.name}  ${pc.dim(p.description)}`,
+    })),
+    ...customPersonas.map((p) => ({
+      value: `custom:${p.filePath}`,
+      name: `${p.name}  ${pc.dim("[自定义]")}`
+    })),
+  ];
+
+  const selected = await select({
+    message: "选择 Agent 人设",
+    choices,
+    loop: false,
+  });
+
+  if (selected.startsWith("builtin:")) {
+    const idx = parseInt(selected.slice("builtin:".length), 10);
+    return BUILTIN_PERSONAS[idx].content;
+  }
+
+  // 自定义人设：读取文件内容
+  const filePath = selected.slice("custom:".length);
+  return await fsp.readFile(filePath, "utf-8");
+}
+
 export async function runInit(destDir: string): Promise<void> {
   const dest = path.resolve(destDir, ".env");
 
@@ -240,7 +286,13 @@ export async function runInit(destDir: string): Promise<void> {
     console.log();
   }
 
+  // 步骤 0：选择人设
+  console.log(pc.dim("步骤 0/5") + pc.bold("  选择 Agent 人设"));
+  console.log(pc.dim(`  自定义人设：将 .md 文件放入 .stupidClaw/personas/ 目录后重新运行 init\n`));
+  const personaContent = await choosePersona(destDir);
+
   // 步骤 1：选择供应商
+  console.log();
   console.log(pc.dim("步骤 1/5") + pc.bold("  选择 AI 模型供应商"));
   const providerValue = await select<ProviderValue>({
     message: "使用哪个供应商？",
@@ -325,6 +377,11 @@ export async function runInit(destDir: string): Promise<void> {
   });
 
   fs.writeFileSync(dest, content, "utf8");
+
+  // 将选中的人设写入 .stupidClaw/personas/current.md
+  const personasDir = path.resolve(destDir, ".stupidClaw", "personas");
+  fs.mkdirSync(personasDir, { recursive: true });
+  fs.writeFileSync(path.join(personasDir, "current.md"), personaContent, "utf8");
 
   console.log();
   console.log(pc.green("  配置完成！") + "  " + pc.bold(dest));
