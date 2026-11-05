@@ -12,6 +12,7 @@ export interface HistoryEvent {
   type: HistoryEventType;
   text?: string;
   tool?: string;
+  callId?: string;
   args?: Record<string, unknown>;
   result?: string;
   isError?: boolean;

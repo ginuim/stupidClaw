@@ -16,12 +16,44 @@ class RequestError extends Error {
   }
 }
 
+const ARTIFACT_MIME: Record<string, string> = {
+  ".png": "image/png",
+  ".jpg": "image/jpeg",
+  ".jpeg": "image/jpeg",
+  ".gif": "image/gif",
+  ".webp": "image/webp",
+  ".avif": "image/avif",
+  ".bmp": "image/bmp",
+  ".ico": "image/x-icon",
+  ".svg": "image/svg+xml",
+  ".pdf": "application/pdf",
+  ".json": "application/json; charset=utf-8",
+  ".md": "text/markdown; charset=utf-8",
+  ".markdown": "text/markdown; charset=utf-8",
+  ".txt": "text/plain; charset=utf-8",
+  ".log": "text/plain; charset=utf-8",
+  ".csv": "text/csv; charset=utf-8",
+  ".tsv": "text/tab-separated-values; charset=utf-8",
+  ".html": "text/html; charset=utf-8",
+  ".htm": "text/html; charset=utf-8",
+  ".css": "text/css; charset=utf-8",
+  ".js": "text/javascript; charset=utf-8",
+  ".mjs": "text/javascript; charset=utf-8",
+  ".xml": "application/xml; charset=utf-8",
+  ".yaml": "text/yaml; charset=utf-8",
+  ".yml": "text/yaml; charset=utf-8"
+};
+
+function artifactContentType(name: string): string {
+  return ARTIFACT_MIME[path.extname(name).toLowerCase()] ?? "application/octet-stream";
+}
+
 function json(res: ServerResponse, status: number, data: unknown): void {
   res.writeHead(status, { "Content-Type": "application/json; charset=utf-8" });
   res.end(JSON.stringify(data));
 }
 
-async function readTaskText(req: IncomingMessage): Promise<string> {
+async function readTaskText(req: IncomingMessage): Promise<{ text: string; sessionId?: string }> {
   if (!req.headers["content-type"]?.startsWith("application/json")) {
     throw new RequestError(415, "需要 JSON 格式。");
   }
@@ -36,16 +68,21 @@ async function readTaskText(req: IncomingMessage): Promise<string> {
     }
     chunks.push(chunk);
   }
-  let text: unknown;
+  let body: unknown;
   try {
-    text = JSON.parse(Buffer.concat(chunks).toString("utf8"))?.text;
+    body = JSON.parse(Buffer.concat(chunks).toString("utf8"));
   } catch {
     throw new RequestError(400, "任务格式无效。");
   }
+  const text = (body as { text?: unknown })?.text;
   if (typeof text !== "string" || !text.trim() || text.trim().length > 12_000) {
     throw new RequestError(400, "请输入 1 到 12,000 字的任务描述。");
   }
-  return text.trim();
+  const sessionId = (body as { sessionId?: unknown })?.sessionId;
+  if (sessionId !== undefined && typeof sessionId !== "string") {
+    throw new RequestError(400, "会话格式无效。");
+  }
+  return { text: text.trim(), sessionId: sessionId || undefined };
 }
 
 export async function startTaskServer(board: TaskBoard, options: {
@@ -65,7 +102,7 @@ export async function startTaskServer(board: TaskBoard, options: {
     res.setHeader("Cache-Control", "no-store");
     res.setHeader("X-Content-Type-Options", "nosniff");
     res.setHeader("Referrer-Policy", "no-referrer");
-    res.setHeader("Content-Security-Policy", "default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'; form-action 'none'; base-uri 'none'");
+    res.setHeader("Content-Security-Policy", "default-src 'none'; script-src 'self'; style-src 'unsafe-inline' blob:; img-src 'self' blob: data:; frame-src 'self' blob:; connect-src 'self'; frame-ancestors 'none'; form-action 'none'; base-uri 'none'");
     if (req.method === "GET" && ["/", "/tasks", "/tasks.js"].includes(pathname)) {
       const isScript = pathname === "/tasks.js";
       const body = await fs.readFile(isScript ? script : page);
@@ -78,11 +115,16 @@ export async function startTaskServer(board: TaskBoard, options: {
         !req.headers.authorization?.startsWith("Bearer ")) {
       throw new RequestError(401, "访问密钥无效。");
     }
+    if (pathname === "/api/sessions") {
+      if (req.method === "GET") return json(res, 200, board.listSessions());
+      if (req.method === "POST") return json(res, 201, board.createSession());
+    }
     if (pathname === "/api/tasks") {
       if (req.method === "GET") return json(res, 200, board.list());
       if (req.method === "POST") {
-        const { task } = board.submit(await readTaskText(req));
-        return json(res, 201, { id: task.id });
+        const { text, sessionId } = await readTaskText(req);
+        const { task } = board.submit(text, { sessionId });
+        return json(res, 201, { id: task.id, sessionId: task.sessionId });
       }
     }
     const match = /^\/api\/tasks\/([0-9a-f-]{36})(?:\/(cancel|retry|file))?$/.exec(pathname);
@@ -111,7 +153,7 @@ export async function startTaskServer(board: TaskBoard, options: {
         await file.close();
         throw new RequestError(413, "文件较大，请下载查看。");
       }
-      res.setHeader("Content-Type", preview ? "text/plain; charset=utf-8" : "application/octet-stream");
+      res.setHeader("Content-Type", preview ? "text/plain; charset=utf-8" : artifactContentType(relative));
       if (!preview) {
         const name = encodeURIComponent(path.basename(relative)).replace(/['()*]/g, (char) =>
           `%${char.charCodeAt(0).toString(16)}`

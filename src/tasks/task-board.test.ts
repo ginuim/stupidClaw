@@ -46,6 +46,83 @@ test("任务串行执行，可取消、重试并重新加载", async (context) =
     ["status", "status", "tool_started", "status"]);
 });
 
+test("同一会话的任务共用 chatId，新建会话后独立", async (context) => {
+  const { directory, files } = await workspace(context);
+  const chatIds: string[] = [];
+  const board = new TaskBoard(directory, files, async ({ chatId }) => {
+    chatIds.push(chatId);
+    return { replyText: "完成" };
+  });
+
+  const session = board.createSession();
+  assert.equal((await board.submit("第一条", { sessionId: session.id }).completion).status, "completed");
+  assert.equal((await board.submit("第二条", { sessionId: session.id }).completion).status, "completed");
+  assert.equal(chatIds.length, 2);
+  assert.equal(chatIds[0], chatIds[1]);
+  assert.equal(chatIds[0], session.id);
+
+  const other = board.createSession();
+  await board.submit("新话题", { sessionId: other.id }).completion;
+  assert.notEqual(chatIds[2], chatIds[0]);
+
+  // 未指定会话时落到共享会话，旧客户端行为不变
+  await board.submit("旧客户端").completion;
+  assert.equal(chatIds[3], "web-shared");
+
+  const sessions = board.listSessions();
+  assert.equal(sessions.length, 3);
+  const titled = sessions.find((item) => item.id === session.id);
+  assert.ok(titled);
+  assert.equal(titled.title, "第一条");
+  assert.equal(titled.taskCount, 2);
+  assert.deepEqual(titled.messages.map(({ text }) => text), ["第一条", "第二条"]);
+  assert.equal(sessions[0].id, "web:web-shared");
+});
+
+test("IM 任务按 chatId 归入会话", async (context) => {
+  const { directory, files } = await workspace(context);
+  const board = new TaskBoard(directory, files, async () => ({ replyText: "完成" }));
+  await board.submit("telegram 消息", {
+    im: { chatId: "10086", text: "telegram 消息", onProgress: () => {} }
+  }).completion;
+  const session = board.createSession();
+  await board.submit("网页消息", { sessionId: session.id }).completion;
+
+  const sessions = board.listSessions();
+  assert.equal(sessions.length, 2);
+  const im = sessions.find((item) => item.source === "im");
+  assert.ok(im);
+  assert.equal(im.id, "im:10086");
+  assert.equal(im.title, "telegram 消息");
+});
+
+test("工具进度事件记录参数与结果，并可从历史恢复", async (context) => {
+  const { directory, files } = await workspace(context);
+  const board = new TaskBoard(directory, files, async ({ onProgress }) => {
+    onProgress?.({
+      type: "tool_started", tool: "read", callId: "c1", args: '{"path":"a.md"}'
+    });
+    onProgress?.({
+      type: "tool_finished", tool: "read", callId: "c1", result: "长".repeat(10), truncated: false
+    });
+    return { replyText: "完成" };
+  });
+  await board.submit("读文件").completion;
+
+  const restored = new TaskBoard(directory, files, async () => assert.fail("加载历史时不得重新执行"));
+  const [task] = restored.list();
+  const detail = restored.get(task.id);
+  assert.ok(detail);
+  assert.deepEqual(detail.events.map(({ detail: item }) => item), [
+    { type: "status", status: "queued" },
+    { type: "status", status: "running" },
+    { type: "tool_started", tool: "read", callId: "c1", args: '{"path":"a.md"}' },
+    { type: "tool_finished", tool: "read", callId: "c1", result: "长".repeat(10), truncated: false },
+    { type: "status", status: "completed" }
+  ]);
+  assert.equal(detail.sessionId, "web:web-shared");
+});
+
 test("只允许读取制品目录中的普通文件", async (context) => {
   const { root, files } = await workspace(context);
   const id = "test-task";

@@ -23,6 +23,7 @@
     "baseUrl": "https://api.deepseek.com/v1",
     "apiType": "openai-completions",
     "models": [
+      { "value": "deepseek:deepseek-flash", "name": "DeepSeek V4.1 Flash" },
       { "value": "deepseek:deepseek-chat", "name": "DeepSeek Chat (V3)" },
       { "value": "deepseek:deepseek-reasoner", "name": "DeepSeek Reasoner (R1)" }
     ]

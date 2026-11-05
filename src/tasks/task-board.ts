@@ -4,6 +4,7 @@ import path from "node:path";
 import type { ChatInput, ChatOutput, ChatProgress } from "../engine.js";
 
 export type TaskStatus = "queued" | "running" | "cancelling" | "completed" | "failed" | "cancelled";
+export type TaskSource = "web" | "im";
 
 interface TaskEvent {
   seq: number;
@@ -13,7 +14,9 @@ interface TaskEvent {
 
 interface Task {
   id: string;
-  source: "web" | "im";
+  source: TaskSource;
+  /** 所属会话，同一会话内的消息共用一个 chatId 并保留上下文 */
+  sessionId: string;
   text: string;
   status: TaskStatus;
   createdAt: string;
@@ -23,6 +26,14 @@ interface Task {
   retryOf?: string;
 }
 
+/** 网页会话：用户在任务台手动创建的、可以继续对话的主题 */
+interface TaskSession {
+  id: string;
+  source: TaskSource;
+  title: string;
+  createdAt: string;
+}
+
 interface PendingTask {
   task: Task;
   input: ChatInput;
@@ -30,10 +41,27 @@ interface PendingTask {
   resolve: (task: Task) => void;
 }
 
+export interface SessionSummary {
+  id: string;
+  source: TaskSource;
+  title: string;
+  createdAt: string;
+  updatedAt: string;
+  taskCount: number;
+  running: boolean;
+  messages: { taskId: string; text: string; status: TaskStatus; createdAt: string }[];
+}
+
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+const WEB_SESSION_PREFIX = "web:";
+const SHARED_WEB_CHAT_ID = "web-shared";
+const IM_SESSION_PREFIX = "im:";
+const IM_FALLBACK_TITLE = "StupidIM 对话";
+const WEB_FALLBACK_TITLE = "未命名会话";
 
 export class TaskBoard {
   private readonly tasks = new Map<string, Task>();
+  private readonly sessions = new Map<string, TaskSession>();
   private readonly queue: PendingTask[] = [];
   private readonly listeners = new Set<(id: string) => void>();
   private active?: PendingTask;
@@ -48,7 +76,10 @@ export class TaskBoard {
       if (!file.endsWith(".json") || !UUID.test(file.slice(0, -5))) continue;
       const task = JSON.parse(fs.readFileSync(path.join(directory, file), "utf8")) as Task;
       if (file !== `${task.id}.json`) throw new Error("任务记录 ID 与文件名不符。");
+      // 旧记录没有会话字段：网页任务归入共享网页会话，IM 任务按各自 chatId 归会话
+      if (!task.sessionId) task.sessionId = task.source === "im" ? imSessionId(task.id) : sharedWebSessionId();
       this.tasks.set(task.id, task);
+      this.ensureSession(task);
       if (["queued", "running", "cancelling"].includes(task.status)) {
         this.transition(task, "failed", "主机在任务完成前退出，可以手动重试。");
       }
@@ -57,9 +88,42 @@ export class TaskBoard {
 
   list() {
     return [...this.tasks.values()].reverse().sort((a, b) => b.createdAt.localeCompare(a.createdAt))
-      .map(({ id, source, text, status, createdAt }) => ({
-        id, source, title: text.trim().slice(0, 90), status, createdAt
+      .map(({ id, source, sessionId, text, status, createdAt }) => ({
+        id, source, sessionId, title: text.trim().slice(0, 90), status, createdAt
       }));
+  }
+
+  /** 按会话聚合任务，最近活跃的会话排在最前 */
+  listSessions(): SessionSummary[] {
+    const grouped = new Map<string, Task[]>();
+    for (const task of this.tasks.values()) {
+      const bucket = grouped.get(task.sessionId);
+      if (bucket) bucket.push(task);
+      else grouped.set(task.sessionId, [task]);
+    }
+    const summaries: SessionSummary[] = [];
+    for (const [id, tasks] of grouped) {
+      tasks.sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+      const first = tasks[0];
+      // 会话记录在加载时就已按最早消息建好，这里兜底防止缺记录
+      const existing = this.sessions.get(id);
+      const title = existing ? existing.title : this.sessionFor(first).title;
+      if (!existing) this.sessions.set(id, this.sessionFor(first));
+      const last = tasks[tasks.length - 1];
+      summaries.push({
+        id,
+        source: first.source,
+        title,
+        createdAt: first.createdAt,
+        updatedAt: last.createdAt,
+        taskCount: tasks.length,
+        running: tasks.some((task) => ["queued", "running", "cancelling"].includes(task.status)),
+        messages: tasks.map((task) => ({
+          taskId: task.id, text: task.text, status: task.status, createdAt: task.createdAt
+        }))
+      });
+    }
+    return summaries.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
   }
 
   get(id: string) {
@@ -71,17 +135,34 @@ export class TaskBoard {
     return () => this.listeners.delete(listener);
   }
 
+  /**
+   * 创建一个新的网页会话。会话创建后不可删除，只在第一次收到消息时出现。
+   */
+  createSession(): TaskSession {
+    const id = `${WEB_SESSION_PREFIX}${randomUUID()}`;
+    const session: TaskSession = {
+      id, source: "web", title: WEB_FALLBACK_TITLE, createdAt: new Date().toISOString()
+    };
+    this.sessions.set(id, session);
+    return session;
+  }
+
   submit(text: string, options: {
     im?: Pick<ChatInput, "chatId" | "text" | "onProgress">;
+    sessionId?: string;
     retryOf?: string;
   } = {}) {
     if (this.queue.length >= 50) throw new Error("任务队列已满，请稍后再提交。");
     const id = randomUUID();
+    const sessionId = options.im
+      ? `${IM_SESSION_PREFIX}${options.im.chatId}`
+      : (options.sessionId && this.isWebSession(options.sessionId) ? options.sessionId : sharedWebSessionId());
     const task: Task = {
-      id, text, status: "queued", source: options.im ? "im" : "web",
+      id, source: options.im ? "im" : "web", sessionId, text, status: "queued",
       createdAt: new Date().toISOString(), events: [], retryOf: options.retryOf
     };
     this.tasks.set(id, task);
+    this.sessions.set(sessionId, this.sessionFor(task));
     try {
       this.record(task, { type: "status", status: "queued" });
     } catch (error) {
@@ -93,7 +174,9 @@ export class TaskBoard {
       this.queue.push({
         task, controller, resolve,
         input: {
-          chatId: `task:${id}`, text, ...options.im, strict: true,
+          // 同一会话必须复用同一个 chatId，否则每轮都会新建模型会话、丢失上下文
+          chatId: sessionId === sharedWebSessionId() ? SHARED_WEB_CHAT_ID : sessionId,
+          text, ...options.im, strict: true,
           ephemeral: !options.im,
           signal: controller.signal,
           artifactDirectory: `artifacts/${id}`,
@@ -111,7 +194,11 @@ export class TaskBoard {
   retry(id: string) {
     const task = this.get(id);
     if (!task || !["failed", "cancelled"].includes(task.status)) return;
-    return this.submit(task.text, { retryOf: id }).task;
+    if (task.source === "im") {
+      // IM 任务的会话 chatId 是 IM 连接的真实会话 id，任务台无法重放，保持原有隔离行为
+      return this.submit(task.text, { retryOf: id }).task;
+    }
+    return this.submit(task.text, { retryOf: id, sessionId: task.sessionId }).task;
   }
 
   cancel(id: string): boolean {
@@ -127,6 +214,34 @@ export class TaskBoard {
     this.transition(this.active.task, "cancelling");
     this.active.controller.abort();
     return true;
+  }
+
+  private isWebSession(sessionId: string): boolean {
+    return sessionId.startsWith(WEB_SESSION_PREFIX) && UUID.test(sessionId.slice(WEB_SESSION_PREFIX.length));
+  }
+
+  /** 用会话里最早的一条消息作为标题；已有标题时只在标题还是占位名时更新 */
+  private sessionFor(task: Task): TaskSession {
+    const existing = this.sessions.get(task.sessionId);
+    const candidate = truncateTitle(task.text) ||
+      (task.source === "im" ? IM_FALLBACK_TITLE : WEB_FALLBACK_TITLE);
+    if (existing) {
+      // 会话标题以第一条消息为准：只在消息比现有创建时间更早、或称呼为占位名时更新
+      const placeholder = existing.title === WEB_FALLBACK_TITLE || existing.title === IM_FALLBACK_TITLE;
+      if (placeholder || task.createdAt < existing.createdAt) {
+        existing.title = candidate === (task.source === "im" ? IM_FALLBACK_TITLE : WEB_FALLBACK_TITLE)
+          ? existing.title
+          : candidate;
+      }
+      return existing;
+    }
+    return {
+      id: task.sessionId, source: task.source, title: candidate, createdAt: task.createdAt
+    };
+  }
+
+  private ensureSession(task: Task): void {
+    this.sessions.set(task.sessionId, this.sessionFor(task));
   }
 
   private runNext(): void {
@@ -197,4 +312,16 @@ export class TaskBoard {
     }
     for (const listener of this.listeners) listener(task.id);
   }
+}
+
+function sharedWebSessionId(): string {
+  return `${WEB_SESSION_PREFIX}${SHARED_WEB_CHAT_ID}`;
+}
+
+function imSessionId(taskId: string): string {
+  return `${IM_SESSION_PREFIX}${taskId}`;
+}
+
+function truncateTitle(text: string): string {
+  return text.trim().replace(/\s+/g, " ").slice(0, 40);
 }

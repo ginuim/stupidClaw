@@ -29,7 +29,53 @@ export interface ChatInput {
 
 export type ChatProgress =
   | { type: "plan"; text: string }
-  | { type: "tool_started" | "tool_finished"; tool: string; callId: string; isError?: boolean };
+  | {
+      type: "tool_started";
+      tool: string;
+      callId: string;
+      /** 工具参数摘要，按 TOOL_ARGS_MAX 截断 */
+      args?: string;
+    }
+  | {
+      type: "tool_finished";
+      tool: string;
+      callId: string;
+      isError?: boolean;
+      /** 工具结果摘要，按 TOOL_RESULT_MAX 截断 */
+      result?: string;
+      truncated?: boolean;
+    };
+
+/** 进度事件里保存的工具参数/结果上限，避免任务记录被单次输出撑爆 */
+const TOOL_ARGS_MAX = 20_000;
+const TOOL_RESULT_MAX = 40_000;
+
+type ToolPayload = { text?: string; truncated?: boolean };
+
+function summarizeToolPayload(raw: string, label: string, max: number): ToolPayload {
+  const text = stripThinkTags(raw).trim();
+  if (!text) {
+    return {};
+  }
+  if (text.length <= max) {
+    return { text };
+  }
+  return { text: `${text.slice(0, max)}\n\n…（${label}已截断，共 ${text.length} 字）`, truncated: true };
+}
+
+function serializeToolValue(value: unknown): string {
+  if (value == null) {
+    return "";
+  }
+  if (typeof value === "string") {
+    return value;
+  }
+  try {
+    return JSON.stringify(value, null, 2) ?? String(value);
+  } catch {
+    return String(value);
+  }
+}
 
 export interface ChatOutput {
   replyText: string;
@@ -591,12 +637,14 @@ async function chatWithPi(input: ChatInput): Promise<string | null> {
         const plan = stripThinkTags(replyBuffer).trim().slice(0, 500);
         if (plan) onProgress?.({ type: "plan", text: plan });
       }
-      onProgress?.({ type: "tool_started", tool: event.toolName, callId: event.toolCallId });
+      const args = summarizeToolPayload(serializeToolValue(event.args), "参数", TOOL_ARGS_MAX);
+      onProgress?.({ type: "tool_started", tool: event.toolName, callId: event.toolCallId, args: args.text });
       safeAppend({
         ts: new Date().toISOString(),
         chatId,
         role: "assistant",
         type: "tool_call",
+        callId: event.toolCallId,
         tool: event.toolName,
         args:
           typeof event.args === "object" && event.args
@@ -607,14 +655,17 @@ async function chatWithPi(input: ChatInput): Promise<string | null> {
     }
 
     if (event.type === "tool_execution_end") {
+      const result = summarizeToolPayload(serializeToolValue(event.result), "结果", TOOL_RESULT_MAX);
       onProgress?.({
-        type: "tool_finished", tool: event.toolName, callId: event.toolCallId, isError: event.isError
+        type: "tool_finished", tool: event.toolName, callId: event.toolCallId, isError: event.isError,
+        result: result.text, truncated: result.truncated
       });
       safeAppend({
         ts: new Date().toISOString(),
         chatId,
         role: "assistant",
         type: "tool_result",
+        callId: event.toolCallId,
         tool: event.toolName,
         result: JSON.stringify(event.result ?? null),
         isError: event.isError
@@ -639,62 +690,29 @@ async function chatWithPi(input: ChatInput): Promise<string | null> {
       await execution;
       signal?.throwIfAborted();
     } catch (error) {
-      throw normalizeApiKeyError(error);
+      signal?.throwIfAborted();
+      const modelError = normalizeApiKeyError(error);
+      if (strict) throw modelError;
+      return `模型调用失败：${modelError.message}`;
     }
   } finally {
     signal?.removeEventListener("abort", abort);
     unsubscribe();
   }
 
-  if (strict && assistantError) throw normalizeApiKeyError(new Error(assistantError));
+  if (assistantError) {
+    const modelError = normalizeApiKeyError(new Error(assistantError));
+    if (strict) throw modelError;
+    return `模型调用失败：${modelError.message}`;
+  }
   const directReply = stripThinkTags(replyBuffer);
   if (directReply) {
     return directReply;
   }
 
-  if (strict) throw new Error("模型执行结束，但没有返回结果。");
-  const stateReply = stripThinkTags(extractLatestAssistantReply(chatSession.session));
-  if (stateReply) {
-    return stateReply;
-  }
-
-  const stateError = extractLatestAssistantError(chatSession.session);
-  if (stateError) {
-    return `模型调用失败：${stateError}`;
-  }
-
-  return null;
-}
-
-function extractLatestAssistantReply(session: AgentSession): string {
-  const messages = session.agent.state.messages;
-  for (let i = messages.length - 1; i >= 0; i -= 1) {
-    const text = extractAssistantText(messages[i]);
-    if (text.trim().length > 0) {
-      return text.trim();
-    }
-  }
-  return "";
-}
-
-function extractLatestAssistantError(session: AgentSession): string {
-  const messages = session.agent.state.messages as Array<{
-    role?: string;
-    errorMessage?: unknown;
-  }>;
-  for (let i = messages.length - 1; i >= 0; i -= 1) {
-    const message = messages[i];
-    if (message.role !== "assistant") {
-      continue;
-    }
-    if (typeof message.errorMessage === "string" && message.errorMessage.trim()) {
-      if (message.errorMessage.toLowerCase().includes("api key")) {
-        return "API Key 无效或未配置，请检查并更换 .env 中的相关配置。";
-      }
-      return message.errorMessage;
-    }
-  }
-  return "";
+  const emptyReply = "模型执行结束，但没有返回结果。";
+  if (strict) throw new Error(emptyReply);
+  return emptyReply;
 }
 
 function extractAssistantText(message: unknown): string {

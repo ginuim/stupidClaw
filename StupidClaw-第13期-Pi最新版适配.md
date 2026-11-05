@@ -27,3 +27,7 @@ DefaultResourceLoader 显式设置 cwd 和 agentDir。createAgentSession 的 too
 类型检查、7 项现有测试和构建通过。临时目录中完成 ModelRuntime、模型注册、ResourceLoader 和内存会话创建，确认四个基础工具可用，测试后清理目录。此验证不调用供应商 API；真实模型请求、Telegram 和 StupidIM 仍需配置后端到端验收。
 
 上游迁移说明：https://pi.dev/changelog/2026/5/7/pi-has-a-new-home
+
+### DeepSeek Flash 的思考模式
+
+`STUPID_MODEL=deepseek:deepseek-flash` 可选择 DeepSeek V4.1 Flash。默认 `STUPID_THINKING_LEVEL=off`，请求会明确关闭思考；也可设为 `low`、`high` 或 `max`。思考过程可能增加输出 token 用量。可选的 `DEEPSEEK_BASE_URL` 用于配置兼容代理地址；修改配置后重启服务。
