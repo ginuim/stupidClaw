@@ -1,0 +1,101 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import fs from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import { once } from "node:events";
+import { WebSocket } from "ws";
+import { RTCPeerConnection } from "werift";
+import { startRemoteRelay } from "./remote-relay.js";
+import { startRemoteHost } from "./remote-host.js";
+import { startTaskServer } from "./server.js";
+import { TaskBoard } from "./task-board.js";
+
+const token = "remote-test-secret-123456";
+test("公网信令鉴权、页面与真实 DataChannel 任务闭环", { timeout: 60000 }, async (t) => {
+  const directory = await fs.mkdtemp(path.join(os.tmpdir(), "stupid-remote-"));
+  const workspace = path.join(directory, "workspace");
+  await fs.mkdir(workspace);
+  const board = new TaskBoard(path.join(directory, "tasks"), workspace, async ({ text, signal }) => {
+    if (text === "等待取消") await new Promise((resolve) => signal?.addEventListener("abort", resolve, { once: true }));
+    signal?.throwIfAborted();
+    return { replyText: "远程完成" };
+  });
+  const local = await startTaskServer(board, { host: "127.0.0.1", port: 0, token });
+  const relay = await startRemoteRelay({ port: 0, token });
+  const port = (relay.address() as any).port;
+  const signalUrl = `ws://127.0.0.1:${port}/signal`;
+  const pc = new RTCPeerConnection({ iceServers: [] });
+  let stop = () => {};
+  const sockets: WebSocket[] = [];
+  t.after(async () => {
+    stop(); for (const ws of sockets) ws.terminate(); await pc.close();
+    local.closeAllConnections(); relay.closeAllConnections();
+    await Promise.all([new Promise<void>((r) => local.close(() => r())), new Promise<void>((r) => relay.close(() => r()))]);
+    await fs.rm(directory, { recursive: true, force: true });
+  });
+  const page = await fetch(`http://127.0.0.1:${port}/tasks`).then((r) => r.text());
+  assert.ok(page.includes('<script src="/remote.js"></script>'));
+  const unauthorized = new WebSocket(signalUrl); sockets.push(unauthorized);
+  await once(unauthorized, "open");
+  const denied = once(unauthorized, "close");
+  unauthorized.send(JSON.stringify({ role: "host", token: "wrong" }));
+  assert.equal((await denied)[0], 4001);
+  stop = startRemoteHost({ url: signalUrl, token, localUrl: `http://127.0.0.1:${(local.address() as any).port}`, board });
+  // Wait until the host registration is acknowledged, without relying on a fixed delay.
+  let ws: WebSocket | undefined;
+  for (let attempt = 0; attempt < 30; attempt++) {
+    const candidate = new WebSocket(signalUrl); sockets.push(candidate);
+    await once(candidate, "open");
+    const reply = Promise.race([once(candidate, "message").then(([raw]) => JSON.parse(raw.toString())), once(candidate, "close").then(() => null)]);
+    candidate.send(JSON.stringify({ role: "client", token }));
+    if (await reply) { ws = candidate; break; }
+    await new Promise((r) => setTimeout(r, 50));
+  }
+  assert.ok(ws);
+  const channel = pc.createDataChannel("tasks");
+  const opened = channel.stateChange.watch((s) => s === "open", 30000);
+  ws.on("message", (raw) => { const msg = JSON.parse(raw.toString()); if (msg.type === "answer") void pc.setRemoteDescription({ type: "answer", sdp: msg.sdp }); });
+  await pc.setLocalDescription(await pc.createOffer());
+  ws.send(JSON.stringify({ type: "offer", sdp: pc.localDescription!.sdp }));
+  await opened;
+  const events: any[] = [];
+  channel.onMessage.subscribe((raw) => events.push(JSON.parse(raw.toString())));
+  async function request(url: string, method = "GET", body?: string, authorization = `Bearer ${token}`) {
+    const id = String(Math.random());
+    channel.send(JSON.stringify({ id, url, method, body, authorization }));
+    for (let i = 0; i < 1000; i++) {
+      const error = events.find((e) => e.id === id && e.type === "error");
+      if (error) throw new Error(error.error);
+      if (events.some((e) => e.id === id && e.type === "end")) {
+        return { status: events.find((e) => e.id === id && e.type === "response").status,
+          body: Buffer.from(events.filter((e) => e.id === id && e.type === "chunk").map((e) => e.data).join(""), "base64").toString() };
+      }
+      await new Promise((r) => setTimeout(r, 10));
+    }
+    throw new Error("RPC timeout");
+  }
+  assert.equal((await request("/api/tasks", "GET", undefined, "Bearer wrong")).status, 401);
+  const submitted = await request("/api/tasks", "POST", JSON.stringify({ text: "远程指令" }));
+  assert.equal(submitted.status, 201);
+  const id = JSON.parse(submitted.body).id;
+  const result = await request(`/api/tasks/${id}`);
+  assert.equal(JSON.parse(result.body).result, "远程完成");
+  assert.ok(events.some((e) => e.type === "changed"));
+  const blocked = JSON.parse((await request("/api/tasks", "POST", JSON.stringify({ text: "等待取消" }))).body).id;
+  assert.equal((await request(`/api/tasks/${blocked}/cancel`, "POST")).status, 200);
+  const retried = await request(`/api/tasks/${blocked}/retry`, "POST");
+  assert.equal(retried.status, 201);
+  await request(`/api/tasks/${JSON.parse(retried.body).id}/cancel`, "POST");
+  const taskDir = path.join(workspace, "artifacts", id);
+  await fs.mkdir(taskDir, { recursive: true });
+  const file = "中文结果".repeat(20000);
+  await fs.writeFile(path.join(taskDir, "result.txt"), file);
+  const download = await request(`/api/tasks/${id}/file?path=result.txt`);
+  assert.equal(download.body, file);
+  assert.equal((await request(`/api/tasks/${id}/file?path=..%2Fsecret`)).status, 404);
+  // Exercise chunking through a response larger than a single SCTP message.
+  const sessions = await request("/api/sessions");
+  assert.equal(sessions.status, 200);
+  assert.ok(JSON.parse(sessions.body).length > 0);
+});

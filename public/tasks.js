@@ -13,7 +13,7 @@
  *   GET  /api/tasks/:id/file?path=&preview=1  制品预览 / 下载
  *   GET  /api/system              本机 CPU / 内存 / 硬盘占用
  *   WS   /events                   实时变更通知
- * 不包含上传、终端、WebRTC、触控接管等后端不存在的能力。
+ * 远程模式使用 WebRTC 数据通道；不包含上传、终端和触控接管。
  * ========================================================================= */
 
 const $ = (id) => document.getElementById(id);
@@ -354,7 +354,7 @@ function updateWorkspaceTitle() {
 
 async function request(url, options) {
   const opts = options || {};
-  const response = await fetch(url, {
+  const response = await (window.stupidRemote ? window.stupidRemote.fetch : fetch)(url, {
     ...opts,
     headers: { Authorization: "Bearer " + state.token, ...(opts.headers || {}) }
   });
@@ -736,6 +736,19 @@ function focusComposer(select) {
 /* ------------------------------ 实时连接 ------------------------------ */
 
 function connectEvents() {
+  if (window.stupidRemote) {
+    if (state.socket) state.socket.close();
+    state.socket = window.stupidRemote.events(state.token, () => {
+      if (!state.refreshTimer) state.refreshTimer = setTimeout(() => {
+        state.refreshTimer = null;
+        void refresh();
+      }, 150);
+    }, (online) => {
+      setConnection(online ? "WebRTC 远程连接" : "远程断开，正在重连", online);
+    });
+    return;
+  }
+
   clearTimeout(state.reconnect);
   clearTimeout(state.heartbeat);
   setConnection("正在连接实时进度", "connecting");

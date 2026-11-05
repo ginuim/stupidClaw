@@ -118,6 +118,17 @@ function toTextOutput(result: unknown): string {
 }
 
 async function main(): Promise<void> {
+  if (args[0] === "relay") {
+    const { startRemoteRelay } = await import("./tasks/remote-relay.js");
+    const port = Number(process.env.STUPID_RELAY_PORT || "8790");
+    if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error("信令端口无效");
+    await startRemoteRelay({ token: process.env.STUPID_TASK_TOKEN || "", port,
+      host: process.env.STUPID_RELAY_HOST || "127.0.0.1",
+      iceServers: JSON.parse(process.env.STUPID_ICE_SERVERS || "[]") });
+    console.log(`[relay] 信令服务已监听 ${port}`);
+    return;
+  }
+
   acquireSingleInstanceLock();
   ensureWorkspaceDirs();
   registerShutdownHooks();
@@ -131,6 +142,11 @@ async function main(): Promise<void> {
     }
     board = new TaskBoard(resolveSafePath("tasks"), resolveSafePath("workspace"), chat);
     await startTaskServer(board, { host, port, token: process.env.STUPID_TASK_TOKEN });
+    if (process.env.STUPID_RELAY_URL) {
+      const { startRemoteHost } = await import("./tasks/remote-host.js");
+      startRemoteHost({ url: process.env.STUPID_RELAY_URL, token: process.env.STUPID_TASK_TOKEN,
+        localUrl: `http://${host === "0.0.0.0" ? "127.0.0.1" : host === "::" ? "[::1]" : host}:${port}`, board });
+    }
     console.log(`[boot] 任务台已监听 ${host}:${port}，打开主机地址的 /tasks`);
   }
   const progressMode = process.env.STUPID_IM_PROGRESS ?? "milestones";

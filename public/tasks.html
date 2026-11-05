@@ -2009,7 +2009,7 @@
           <div class="login-card">
             <div class="login-mark brand-mark" id="loginMark" aria-hidden="true">v</div>
             <h1>远程任务台</h1>
-            <p class="sub">在一台电脑上运行 StupidClaw，同一网络里的手机、平板和电脑都能提交任务、跟踪执行，并取回交付文件。</p>
+            <p class="sub">在一台电脑上运行 StupidClaw，手机、平板和电脑可通过本地网络或已配置的公网连接提交任务、跟踪执行，并取回交付文件。</p>
             <form id="loginForm" novalidate>
               <div class="field">
                 <label for="tokenInput">访问密钥</label>
@@ -2198,7 +2198,7 @@
                       <div class="eco-icon" aria-hidden="true"><svg class="icon icon-lg"><use href="#i-leaf"></use></svg></div>
                       <div>
                         <div class="eco-title">省流遥测模式 <span class="tag">无视频通道</span></div>
-                        <p class="eco-copy">任务台只通过 WebSocket 接收 Agent 的进度事件，不传输视频画面。手机或 Pad 在蜂窝网络下同样没有视频流量；任务台也不会渲染任何模拟的远端桌面。</p>
+                        <p class="eco-copy">任务台支持本地 HTTP / WebSocket，以及远程 WebRTC 数据通道，不传输视频画面。手机或 Pad 在蜂窝网络下同样没有视频流量；任务台也不会渲染任何模拟的远端桌面。</p>
                       </div>
                     </div>
                     <div class="eco-stats">
@@ -2236,7 +2236,7 @@
                       <span>远程桌面视频流</span>
                       <span class="tag">未接入</span>
                     </div>
-                    <p class="channel-note">当前版本没有 WebRTC 信令与媒体通道，所以不提供实时画面和触控接管。下方画质与开启控件是为后续接入预留的禁用占位，不会发起连接。</p>
+                    <p class="channel-note">当前版本的 WebRTC 仅承载任务数据和控制指令，不提供实时画面和触控接管。下方画质与开启控件是为后续接入预留的禁用占位，不会发起连接。</p>
                     <div class="channel-row">
                       <label class="muted" for="qualitySelect">画质</label>
                       <select id="qualitySelect" disabled aria-label="视频画质（尚未接入）">
