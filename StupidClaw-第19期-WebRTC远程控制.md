@@ -94,3 +94,14 @@ TURN 服务需单独配置凭证、证书（使用 TURNS 时）、公网地址�
 本地 ego 浏览器已验证远程页面登录、WebRTC 连接状态及提交指令后显示执行结果。
 
 公网域名、真实手机蜂窝网络和 TURN 回退需在部署后验收；本地自动化通过不能替代这部分验证。
+
+
+## veloce.reaidea.com 自部署
+
+运行 `bash scripts/package-relay.sh` 生成不含密钥及本机数据的部署包 `dist/deploy/veloce-relay.tar.gz`。服务器安装步骤、DNS/HTTPS 配置、本机连接方式、TURN 限制及验收清单见 [服务器部署交接说明](deploy/veloce/SERVER_HANDOFF.md)。服务监听本机 8790，由 Nginx 暴露 HTTPS/WSS；当前仅完成本地准备，公网部署与跨网络验收待完成。
+
+公网排错：若 HTTPS/WSS 正常但 ICE 701（STUN binding / TURN allocate timeout），需分别验证 3478 UDP/TCP 与中继端口；TCP 握手成功不代表 TURN Allocate 成功。本机新增协商阶段日志，werift 优先 TCP URL，但仍须实际取得 relay 候选才能完成验收。
+
+### 控制台连接线路
+
+控制台顶部与聊天连接状态会显示当前 WebRTC 线路：`直连（P2P）` 或 `服务器转发（TURN）`。线路依据实际选中的 ICE 候选判断，任一端使用 relay 候选即为 TURN 转发；无法取得统计信息时显示“线路未知”。信令经过公网服务器不代表业务数据经过 TURN。连接检查时会刷新线路。

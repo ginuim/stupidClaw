@@ -173,3 +173,34 @@ test("只允许读取制品目录中的普通文件", async (context) => {
     await file.close();
   }
 });
+
+test("中止工具仅路由到活动任务与指定调用，不取消任务或队列", async (context) => {
+  const { directory, files } = await workspace(context);
+  let interrupted = false;
+  let release!: () => void;
+  const board = new TaskBoard(directory, files, async ({ text, signal, onToolControl }) => {
+    if (text === "工具阻塞") {
+      await new Promise<void>((resolve) => {
+        release = resolve;
+        onToolControl?.((callId) => {
+          if (callId !== "bash-1" || interrupted) return false;
+          interrupted = true;
+          release();
+          return true;
+        });
+      });
+      assert.equal(signal?.aborted, false);
+      onToolControl?.(undefined);
+    }
+    return { replyText: "继续完成" };
+  });
+  const first = board.submit("工具阻塞");
+  const second = board.submit("后续消息");
+  await setImmediate();
+  assert.equal(board.interruptTool(second.task.id, "bash-1"), false);
+  assert.equal(board.interruptTool(first.task.id, "stale"), false);
+  assert.equal(board.interruptTool(first.task.id, "bash-1"), true);
+  assert.equal((await first.completion).status, "completed");
+  assert.equal((await second.completion).status, "completed");
+  assert.equal(board.interruptTool(first.task.id, "bash-1"), false);
+});

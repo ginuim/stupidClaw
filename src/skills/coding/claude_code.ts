@@ -27,7 +27,7 @@ export function createClaudeCodeSkill(): SkillDefinition {
           })
         )
       }),
-      execute: async (_toolCallId, rawParams) => {
+      execute: async (_toolCallId, rawParams, signal) => {
         const params = rawParams as { task: string; workDir?: string };
         const cwd = params.workDir ?? process.cwd();
 
@@ -47,6 +47,7 @@ export function createClaudeCodeSkill(): SkillDefinition {
             ],
             {
               cwd,
+              signal,
               timeout: 5 * 60 * 1000, // 5 分钟超时
               maxBuffer: 10 * 1024 * 1024 // 10MB
             }

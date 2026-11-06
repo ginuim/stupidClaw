@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
+import { listArtifacts } from "./artifacts.js";
 import type { ChatInput, ChatOutput, ChatProgress } from "../engine.js";
 
 export type TaskStatus = "queued" | "running" | "cancelling" | "completed" | "failed" | "cancelled";
@@ -39,6 +40,7 @@ interface PendingTask {
   input: ChatInput;
   controller: AbortController;
   resolve: (task: Task) => void;
+  interruptTool?: (callId: string) => boolean;
 }
 
 /** 会话里一条消息的概要，足以渲染完整的一轮对话，不含逐次工具事件 */
@@ -114,6 +116,21 @@ export class TaskBoard {
       .map(({ id, source, sessionId, text, status, createdAt }) => ({
         id, source, sessionId, title: text.trim().slice(0, 90), status, createdAt
       }));
+  }
+
+  /** File identity includes its owning task, so equal filenames never collide. */
+  async listArtifactFiles() {
+    const titles = new Map(this.listSessions().map((session) => [session.id, session.title]));
+    const files = [];
+    // Scan sequentially to avoid opening an unbounded number of directories.
+    for (const task of this.list()) {
+      for (const file of await listArtifacts(this.workspace, task.id)) {
+        files.push({ ...file, taskId: task.id, sessionId: task.sessionId,
+          taskTitle: task.title, sessionTitle: titles.get(task.sessionId) ?? task.title,
+          createdAt: task.createdAt });
+      }
+    }
+    return files;
   }
 
   /** 按会话聚合任务，最近活跃的会话排在最前 */
@@ -225,6 +242,9 @@ export class TaskBoard {
           chatId: sessionId === sharedWebSessionId() ? SHARED_WEB_CHAT_ID : sessionId,
           text, ...options.im, strict: true,
           signal: controller.signal,
+          onToolControl: (interrupt) => {
+            if (this.active?.task.id === id) this.active.interruptTool = interrupt;
+          },
           artifactDirectory: `artifacts/${id}`,
           onProgress: (event) => {
             this.record(task, event);
@@ -245,6 +265,11 @@ export class TaskBoard {
       return this.submit(task.text, { retryOf: id }).task;
     }
     return this.submit(task.text, { retryOf: id, sessionId: task.sessionId }).task;
+  }
+
+  interruptTool(id: string, callId: string): boolean {
+    if (this.active?.task.id !== id || this.active.task.status !== "running") return false;
+    return this.active.interruptTool?.(callId) ?? false;
   }
 
   cancel(id: string): boolean {

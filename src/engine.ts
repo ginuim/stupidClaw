@@ -1,5 +1,9 @@
 import fs from "node:fs";
+import { ToolControl, createTimedBashTool } from "./tool-control.js";
 import {
+  createReadToolDefinition,
+  createWriteToolDefinition,
+  createEditToolDefinition,
   ModelRuntime,
   getAgentDir,
   createAgentSession,
@@ -7,6 +11,7 @@ import {
   formatSkillsForPrompt,
   ModelRegistry,
   SessionManager,
+  type ToolDefinition,
   type AgentSession
 } from "@earendil-works/pi-coding-agent";
 import { extractAttachments } from "./memory/attachment-store.js";
@@ -28,6 +33,7 @@ export interface ChatInput {
   signal?: AbortSignal;
   onProgress?: (event: ChatProgress) => void;
   artifactDirectory?: string;
+  onToolControl?: (interrupt: ((callId: string) => boolean) | undefined) => void;
   strict?: boolean;
   ephemeral?: boolean;
 }
@@ -87,6 +93,7 @@ export interface ChatOutput {
 }
 
 interface ChatSession {
+  toolControl: ToolControl;
   session: AgentSession;
   skillRegistry: SkillRegistry;
   fileSkillNames: string[];
@@ -489,6 +496,15 @@ async function createChatSession(chatId: string): Promise<ChatSession | null> {
     throw new Error(`Invalid STUPID_THINKING_LEVEL: ${thinkingLevel}`);
   }
 
+  const toolControl = new ToolControl();
+  const bash = createTimedBashTool(WORKSPACE_ROOT);
+  const controlledTools = [
+    toolControl.wrap(bash),
+    toolControl.wrap(createReadToolDefinition(WORKSPACE_ROOT)),
+    toolControl.wrap(createWriteToolDefinition(WORKSPACE_ROOT)),
+    toolControl.wrap(createEditToolDefinition(WORKSPACE_ROOT)),
+    ...skillRegistry.all.map((skill) => toolControl.wrap(skill.tool))
+  ];
   let session: AgentSession;
   try {
     ({ session } = await createAgentSession({
@@ -497,7 +513,8 @@ async function createChatSession(chatId: string): Promise<ChatSession | null> {
       model,
       sessionManager: SessionManager.inMemory(),
       tools: ["read", "bash", "edit", "write", ...skillRegistry.all.map((skill) => skill.tool.name)],
-      customTools: skillRegistry.all.map((skill) => skill.tool),
+      // SDK accepts heterogeneous schemas at runtime; its default schema type is invariant.
+      customTools: controlledTools as ToolDefinition[],
       thinkingLevel: thinkingLevel as "off" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max",
       resourceLoader: loader
     }));
@@ -506,7 +523,7 @@ async function createChatSession(chatId: string): Promise<ChatSession | null> {
   }
 
   debugLog(`chat session created with model=${model.provider}/${model.id}`);
-  return { session, skillRegistry, fileSkillNames, identity };
+  return { session, skillRegistry, fileSkillNames, identity, toolControl };
 }
 
 async function getChatSession(sessionKey: string, chatId: string): Promise<ChatSession | null> {
@@ -562,6 +579,7 @@ async function chatWithPi(input: ChatInput, sessionKey: string): Promise<string 
     return null;
   }
 
+  input.onToolControl?.((callId) => chatSession.toolControl.interrupt(callId));
   let replyBuffer = "";
   let receivedDelta = false;
   let firstTool = true;
@@ -676,6 +694,7 @@ async function chatWithPi(input: ChatInput, sessionKey: string): Promise<string 
     }
   } finally {
     signal?.removeEventListener("abort", abort);
+    input.onToolControl?.(undefined);
     unsubscribe();
   }
 

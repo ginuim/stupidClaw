@@ -192,6 +192,10 @@
       overflow: hidden;
     }
 
+    .login-status { color: var(--text-2); font-size: 13px; margin: 12px 0 0; }
+    .login-spinner { width: 14px; height: 14px; border: 2px solid currentColor; border-right-color: transparent; border-radius: 50%; animation: login-spin .8s linear infinite; }
+    @keyframes login-spin { to { transform: rotate(360deg); } }
+    @media (prefers-reduced-motion: reduce) { .login-spinner { animation-duration: 2s; } }
     /* ========== login ========== */
     .login-view {
       flex: 1;
@@ -1339,7 +1343,7 @@
       background: var(--bg-panel);
     }
     .split-main-title { min-width: 0; flex: 1; font: 500 11px var(--font-mono); color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-    .split-main-meta { font: 9.5px var(--font-mono); color: var(--text-3); white-space: nowrap; }
+    .split-main-meta { flex: 0 1 auto; min-width: 0; max-width: 25%; overflow: hidden; text-overflow: ellipsis; font: 9.5px var(--font-mono); color: var(--text-3); white-space: nowrap; }
     .split-main-actions { display: flex; align-items: center; gap: 4px; flex: 0 0 auto; }
     .split-main-actions .icon-btn { min-height: 28px; min-width: 30px; font-size: 10px; }
     .preview-modes {
@@ -1724,7 +1728,7 @@
     .viewer-image-wrap.is-actual .viewer-image { width: auto; height: auto; max-width: none; max-height: none; border-radius: 0; }
     .viewer-frame { flex: 1; min-height: 0; width: 100%; border: 0; background: #fff; }
     .viewer-rendered { flex: 1; min-height: 0; overflow: auto; padding: 22px clamp(16px, 4vw, 56px); background: var(--bg-panel); }
-    .viewer-rendered > * { max-width: 860px; margin-left: auto; margin-right: auto; }
+    .viewer-rendered > .viewer-document { width: 100%; max-width: 860px; margin-inline: auto; }
     .viewer-body { flex: 1; min-height: 0; overflow: auto; padding: 16px 18px; }
     .viewer-foot {
       flex: 0 0 auto;
@@ -2017,9 +2021,11 @@
               </div>
               <p class="login-error" id="loginError" role="alert" hidden></p>
               <button class="btn-primary" id="loginSubmit" type="submit">
-                <svg class="icon"><use href="#i-corner-down-left"></use></svg>
-                连接任务台
+                <svg class="icon" id="loginArrow" aria-hidden="true"><use href="#i-corner-down-left"></use></svg>
+                <span class="login-spinner" id="loginSpinner" hidden aria-hidden="true"></span>
+                <span id="loginSubmitLabel">连接任务台</span>
               </button>
+              <p id="loginStatus" class="login-status" role="status" aria-live="polite" hidden></p>
             </form>
             <p class="login-hint">密钥只保存在当前标签页的会话存储中，关闭标签页即失效。它拥有查看任务、下载制品和提交任务的权限，请勿分享。也可以直接用 <code>?task=&lt;任务 ID&gt;</code> 打开某个任务。</p>
           </div>
@@ -2073,10 +2079,7 @@
             <button class="icon-btn plain" id="paletteBtn" type="button" aria-label="打开命令面板" title="命令面板（⌘K）">
               <svg class="icon"><use href="#i-command"></use></svg>
             </button>
-            <button class="icon-btn accent" id="newSessionBtn" type="button" aria-label="新建会话" title="新建会话">
-              <svg class="icon"><use href="#i-square-plus"></use></svg>
-              <span class="topbar-label">新建会话</span>
-            </button>
+
           </div>
 
           <div class="sys-pop" id="sysPopover" role="dialog" aria-label="本机资源占用" hidden>
@@ -2102,8 +2105,9 @@
                 <span class="count-pill" id="sessionCount">0</span>
                 <svg class="icon icon-sm"><use href="#i-chevron-down"></use></svg>
               </button>
-              <button class="icon-btn plain" id="newSessionInlineBtn" type="button" aria-label="新建会话" title="新建会话">
+              <button class="icon-btn accent" id="newSessionInlineBtn" type="button" aria-label="新建会话" title="新建会话">
                 <svg class="icon icon-sm"><use href="#i-square-plus"></use></svg>
+              <span>新建</span>
               </button>
               <div class="chat-head-right">
                 <span class="conn-label">
@@ -2306,7 +2310,7 @@
                   <div class="split-side">
                     <div class="split-side-head">
                       <svg class="icon icon-sm"><use href="#i-folder"></use></svg>
-                      <span>任务制品目录</span>
+                      <span>制品目录</span>
                       <span class="head-meta" id="fileSideMeta">0</span>
                     </div>
                     <ul class="split-list" id="fileTree"></ul>
@@ -2343,7 +2347,7 @@
                     </div>
                     <div class="note-strip">
                       <svg class="icon"><use href="#i-info"></use></svg>
-                      <span>文件来自 Agent 的本任务制品目录 <code>artifacts/&lt;任务 ID&gt;/</code>；文本源码 ≤ 1 MB、HTML 渲染 ≤ 2 MB、图片 ≤ 15 MB，外部图片/字体与脚本不会加载。</span>
+                      <span>文件按会话与消息汇总，保存在各自制品目录 <code>artifacts/&lt;任务 ID&gt;/</code>；文本源码 ≤ 1 MB、HTML 渲染 ≤ 2 MB、图片 ≤ 15 MB，外部图片/字体与脚本不会加载。</span>
                     </div>
                   </div>
                 </div>
@@ -2512,6 +2516,8 @@
       <div class="sr-only" id="announcer" aria-live="polite"></div>
     </div>
   </div>
+  <script src="/vendor/marked.js" defer></script>
+  <script src="/vendor/purify.js" defer></script>
   <script src="/tasks.js" defer></script>
 </body>
 </html>

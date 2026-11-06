@@ -22,7 +22,13 @@ export function startRemoteHost(options: { url: string; token: string; localUrl:
         if (message.type !== "offer" || typeof message.id !== "string" || typeof message.sdp !== "string") return;
         peers.get(message.id)?.();
         if (peers.size >= 4) return;
-        const pc = new RTCPeerConnection({ iceServers });
+        // werift selects only the first TURN URL; prefer TCP when available.
+        // Outbound UDP can be blocked even when HTTPS signaling works.
+        const hostIceServers = iceServers.map((server) => ({ ...server,
+          urls: (Array.isArray(server.urls) ? [...server.urls] : [server.urls])
+            .sort((a: string, b: string) => Number(b.includes("transport=tcp")) - Number(a.includes("transport=tcp")))
+        }));
+        const pc = new RTCPeerConnection({ iceServers: hostIceServers });
         let unsubscribe: (() => void) | undefined;
         let heartbeat: ReturnType<typeof setInterval> | undefined;
         const abort = new AbortController();
@@ -59,7 +65,7 @@ export function startRemoteHost(options: { url: string; token: string; localUrl:
               try {
                 if (raw.length > 80 * 1024 || busy >= 8) return close();
                 const msg = JSON.parse(raw.toString()); id = msg.id;
-                if (typeof id !== "string" || id.length > 64 || typeof msg.url !== "string" || !/^\/api\/(tasks|sessions|system)(?:[/?]|$)/.test(msg.url) || msg.url.includes("\\") || !["GET", "POST"].includes(msg.method)) return close();
+                if (typeof id !== "string" || id.length > 64 || typeof msg.url !== "string" || !/^\/api\/(tasks|sessions|system|artifacts)(?:[/?]|$)/.test(msg.url) || msg.url.includes("\\") || !["GET", "POST"].includes(msg.method)) return close();
                 const target = new URL(msg.url, options.localUrl);
                 if (target.origin !== new URL(options.localUrl).origin || !target.pathname.startsWith("/api/")) return close();
                 busy++;
@@ -90,10 +96,13 @@ export function startRemoteHost(options: { url: string; token: string; localUrl:
             })();
           });
         });
+        console.log("[remote] 正在解析 offer");
         await pc.setRemoteDescription({ type: "offer", sdp: message.sdp });
+        console.log("[remote] 正在生成 answer");
         await pc.setLocalDescription(await pc.createAnswer());
+        console.log("[remote] answer 已就绪");
         if (!abort.signal.aborted && socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify({ type: "answer", id: message.id, sdp: pc.localDescription!.sdp }));
-      })().catch(() => console.error("[remote] 信令协商失败"));
+      })().catch((error) => console.error("[remote] 信令协商失败:", error instanceof Error ? error.message : "unknown error"));
     });
     socket.on("error", () => socket.close());
     socket.on("close", () => { for (const close of [...peers.values()]) close(); if (!stopped) retry = setTimeout(connect, 3000); });

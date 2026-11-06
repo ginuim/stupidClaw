@@ -94,6 +94,10 @@ test("公网信令鉴权、页面与真实 DataChannel 任务闭环", { timeout:
   const download = await request(`/api/tasks/${id}/file?path=result.txt`);
   assert.equal(download.body, file);
   assert.equal((await request(`/api/tasks/${id}/file?path=..%2Fsecret`)).status, 404);
+  assert.equal((await request("/api/artifacts", "GET", undefined, "Bearer wrong")).status, 401);
+  const library = await request("/api/artifacts");
+  assert.equal(library.status, 200);
+  assert.ok(JSON.parse(library.body).some((item: any) => item.taskId === id && item.path === "result.txt"));
   // Exercise chunking through a response larger than a single SCTP message.
   const sessions = await request("/api/sessions");
   assert.equal(sessions.status, 200);

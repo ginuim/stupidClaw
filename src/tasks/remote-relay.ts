@@ -11,7 +11,7 @@ export async function startRemoteRelay(options: { token: string; port: number; h
   const clients = new Map<string, WebSocket>();
   const server = createServer(async (req, res) => {
     const pathname = new URL(req.url ?? "/", "http://localhost").pathname;
-    const assets: Record<string, string> = { "/": "tasks.html", "/tasks": "tasks.html", "/tasks.js": "tasks.js", "/remote.js": "remote.js" };
+    const assets: Record<string, string> = { "/": "tasks.html", "/tasks": "tasks.html", "/tasks.js": "tasks.js", "/remote.js": "remote.js", "/vendor/marked.js": "vendor/marked.js", "/vendor/purify.js": "vendor/purify.js" };
     res.setHeader("Cache-Control", "no-store");
     res.setHeader("X-Content-Type-Options", "nosniff");
     res.setHeader("Referrer-Policy", "no-referrer");

@@ -40,13 +40,14 @@ export function createGetWeatherSkill(): SkillDefinition {
       parameters: Type.Object({
         city: Type.String({ description: "城市名，支持中文（如：北京）或英文（如：Shanghai）" })
       }),
-      execute: async (_toolCallId, rawParams) => {
+      execute: async (_toolCallId, rawParams, signal) => {
         const { city } = rawParams as { city: string };
         const url = `https://wttr.in/${encodeURIComponent(city)}?format=j1&lang=zh`;
 
         let res: Response;
         try {
           res = await fetch(url, {
+            signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(30000)]) : AbortSignal.timeout(30000),
             headers: { "User-Agent": "StupidClaw/1.0" }
           });
         } catch (err) {

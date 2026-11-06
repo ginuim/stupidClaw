@@ -3,6 +3,23 @@
   let active, opening, currentToken, generation = 0;
   const pending = new Map();
   let changed = () => {};
+  let route = "正在识别线路";
+  async function detectRoute(pc) {
+    try {
+      const stats = await pc.getStats();
+      let pair;
+      stats.forEach((entry) => {
+        if (entry.type === "transport" && entry.selectedCandidatePairId) pair = stats.get(entry.selectedCandidatePairId);
+      });
+      if (!pair) stats.forEach((entry) => {
+        if (entry.type === "candidate-pair" && entry.state === "succeeded" && entry.nominated) pair = entry;
+      });
+      const local = pair && stats.get(pair.localCandidateId);
+      const remote = pair && stats.get(pair.remoteCandidateId);
+      route = !local || !remote ? "线路未知" :
+        local.candidateType === "relay" || remote.candidateType === "relay" ? "服务器转发（TURN）" : "直连（P2P）";
+    } catch { route = "线路未知"; }
+  }
   function close() {
     generation++;
     opening = null;
@@ -10,6 +27,7 @@
     for (const item of pending.values()) { clearTimeout(item.timer); item.reject(new Error("远程连接已断开；操作可能已执行，请刷新确认。")); }
     pending.clear();
   }
+  const progress = (stage) => window.dispatchEvent(new CustomEvent("stupid-connection-progress", { detail: stage }));
   function connect(token) {
     if (token !== currentToken) { close(); currentToken = token; }
     if (active?.channel.readyState === "open") return Promise.resolve(active.channel);
@@ -39,10 +57,11 @@
           if (msg.type === "answer") { await pc.setRemoteDescription({ type: "answer", sdp: msg.sdp }); return; }
           if (msg.type !== "ready") return;
           if (!window.RTCPeerConnection) throw new Error("当前浏览器不支持 WebRTC");
+          progress("connecting");
           pc = new RTCPeerConnection({ iceServers: msg.iceServers });
           channel = pc.createDataChannel("tasks", { ordered: true });
           active = { ws, pc, channel };
-          channel.onopen = () => { clearTimeout(timer); settled = true; opening = null; resolve(channel); };
+          channel.onopen = async () => { await detectRoute(pc); progress("loading"); clearTimeout(timer); settled = true; opening = null; resolve(channel); };
           channel.onclose = () => fail(new Error("WebRTC 已断开"));
           channel.onerror = () => fail(new Error("WebRTC 通道错误"));
           channel.onmessage = (event) => {
@@ -78,6 +97,7 @@
   }
   window.stupidRemote = {
     close,
+    get route() { return route; },
     async fetch(url, options) {
       const token = options.headers.Authorization.slice(7);
       const channel = await connect(token);
@@ -94,7 +114,7 @@
       changed = onChanged;
       let stopped = false, timer;
       async function check() {
-        try { await connect(token); if (!stopped) onState(true); }
+        try { await connect(token); await detectRoute(active.pc); if (!stopped) onState(true); }
         catch { if (!stopped) onState(false); }
         if (!stopped) timer = setTimeout(check, 3000);
       }

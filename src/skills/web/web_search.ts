@@ -29,7 +29,7 @@ export function createWebSearchSkill(): SkillDefinition {
           Type.Number({ description: "返回结果数，默认 5，最多 10" })
         )
       }),
-      execute: async (_toolCallId, rawParams) => {
+      execute: async (_toolCallId, rawParams, signal) => {
         const params = rawParams as { q: string; count?: number };
         const apiKey = process.env.BRAVE_SEARCH_API_KEY;
 
@@ -49,6 +49,7 @@ export function createWebSearchSkill(): SkillDefinition {
         const url = `https://api.search.brave.com/res/v1/web/search?q=${encodeURIComponent(params.q)}&count=${count}&text_decorations=false`;
 
         const res = await fetch(url, {
+            signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(30000)]) : AbortSignal.timeout(30000),
           headers: {
             Accept: "application/json",
             "X-Subscription-Token": apiKey

@@ -5,6 +5,7 @@
  * 数据全部来自 host 端 TaskBoard 的真实接口：
  *   GET  /api/sessions             会话列表（含各自的消息概要）
  *   POST /api/sessions             新建网页会话
+ *   GET  /api/artifacts            全部制品（带所属会话与消息）
  *   GET  /api/tasks                任务列表
  *   POST /api/tasks                提交任务（可带 sessionId）
  *   GET  /api/tasks/:id            任务详情（含事件与 files）
@@ -108,6 +109,9 @@ const state = {
   viewerKind: "artifact",
   viewerReturnFocus: null,
   viewerImageActual: false,
+  artifactFiles: [],
+  artifactScope: "session",
+  artifactTaskId: null,
   artifactPath: null,
   filePath: null,
   streamTaskId: null,
@@ -238,6 +242,18 @@ function showLoginError(message) {
   const node = $("loginError");
   node.textContent = message || "";
   node.hidden = !message;
+}
+
+function setLoginProgress(message) {
+  const busy = Boolean(message);
+  $("loginForm").setAttribute("aria-busy", String(busy));
+  $("loginSubmit").disabled = busy;
+  $("tokenInput").disabled = busy;
+  $("loginSpinner").hidden = !busy;
+  $("loginArrow").hidden = busy;
+  $("loginSubmitLabel").textContent = busy ? "连接中…" : "连接任务台";
+  $("loginStatus").textContent = message || "";
+  $("loginStatus").hidden = !busy;
 }
 
 /* ------------------------------ 主题 / 品牌 / 预览尺寸 ------------------------------ */
@@ -445,6 +461,7 @@ function taskLink() {
 /* ------------------------------ 登录 / 退出 ------------------------------ */
 
 async function enter(value) {
+  if ($("loginForm").getAttribute("aria-busy") === "true") return;
   const token = String(value || "").trim();
   if (token.length < 16) {
     showLoginError("访问密钥至少需要 16 个字符。");
@@ -453,10 +470,22 @@ async function enter(value) {
   const version = ++state.enterVersion;
   state.token = token;
   showLoginError("");
-  const submit = $("loginSubmit");
-  submit.disabled = true;
+  setLoginProgress(window.stupidRemote ? "正在验证访问权限…" : "正在连接…");
+  const progress = (event) => {
+    if (version === state.enterVersion) setLoginProgress(event.detail === "loading" ? "正在加载工作区…" : "正在建立连接…");
+  };
+  window.addEventListener("stupid-connection-progress", progress);
+  const slow = setTimeout(() => {
+    if (version === state.enterVersion) setLoginProgress("连接耗时较长，请稍候…");
+  }, 12000);
+  let deadline;
   try {
-    const [tasks, sessions] = await Promise.all([apiTasks(), apiSessions()]);
+    const [tasks, sessions] = await Promise.race([
+      Promise.all([apiTasks(), apiSessions()]),
+      new Promise((_, reject) => { deadline = setTimeout(() => {
+        const error = new Error("连接超时"); error.status = 408; reject(error);
+      }, 60000); })
+    ]);
     if (version !== state.enterVersion) return;
     try { sessionStorage.setItem(TOKEN_KEY, token); } catch { /* 隐私模式下仅当前内存有效 */ }
     $("loginView").hidden = true;
@@ -496,9 +525,14 @@ async function enter(value) {
   } catch (error) {
     if (version !== state.enterVersion) return;
     state.token = "";
-    showLoginError(error.status === 401 ? "访问密钥无效，请重新输入。" : error.message);
+    window.stupidRemote?.close();
+    showLoginError(error.status === 401 ? "访问密钥无效，请重新输入。" :
+      error.status === 408 ? "连接超时，请稍后重试。" : "暂时无法连接，请检查网络或稍后重试。");
   } finally {
-    if (version === state.enterVersion) submit.disabled = false;
+    clearTimeout(slow);
+    clearTimeout(deadline);
+    window.removeEventListener("stupid-connection-progress", progress);
+    if (version === state.enterVersion) setLoginProgress("");
   }
 }
 
@@ -517,6 +551,7 @@ function disconnect(message) {
   state.token = "";
   state.sessions = [];
   state.tasks = [];
+  state.artifactFiles = [];
   state.task = null;
   state.selectedId = null;
   state.sessionId = null;
@@ -547,8 +582,9 @@ async function refresh(options) {
   try {
     const sessionsPromise = opts.list === false ? Promise.resolve(null) : apiSessions();
     const taskPromise = opts.detail === false || !id ? Promise.resolve(null) : apiTask(id);
-    const [sessions, task] = await Promise.all([sessionsPromise, taskPromise]);
+    const [sessions, task, artifacts] = await Promise.all([sessionsPromise, taskPromise, request("/api/artifacts").then((response) => response.json())]);
     if (version !== state.refreshVersion) return;
+    state.artifactFiles = artifacts;
     if (sessions) {
       state.sessions = sessions;
       state.tasks = sessions.flatMap((session) => session.messages.map((message) => ({
@@ -655,12 +691,7 @@ function applyTask(task) {
   trimDetails();
   if (task.sessionId) state.sessionId = task.sessionId;
   if (changed) {
-    if (state.viewerOpen) closeViewer();
     state.expandedLogs.clear();
-    state.previewModes = { artifact: null, file: null };
-    const files = task.files || [];
-    if (!files.some((file) => file.path === state.artifactPath)) state.artifactPath = files[0] ? files[0].path : null;
-    if (!files.some((file) => file.path === state.filePath)) state.filePath = files[0] ? files[0].path : null;
   }
   if (state.lastAnnounced && state.lastAnnounced.taskId === task.id && state.lastAnnounced.status !== task.status) {
     announce("任务状态更新：" + statusLabel(task.status));
@@ -672,6 +703,8 @@ function applyTask(task) {
 function selectSession(id) {
   if (!id || id === state.sessionId) { closeTaskList(); return; }
   state.sessionId = id;
+  if (state.artifactScope === "message") state.artifactScope = "session";
+  state.artifactTaskId = null;
   const messages = sessionMessages(id);
   state.selectedId = messages.length ? messages[messages.length - 1].taskId : null;
   state.task = null;
@@ -706,6 +739,8 @@ async function createSession() {
     const created = await apiCreateSession();
     state.sessions = await apiSessions();
     state.sessionId = created.id;
+    if (state.artifactScope === "message") state.artifactScope = "session";
+    state.artifactTaskId = null;
     state.selectedId = null;
     state.task = null;
     state.artifactPath = null;
@@ -744,7 +779,7 @@ function connectEvents() {
         void refresh();
       }, 150);
     }, (online) => {
-      setConnection(online ? "WebRTC 远程连接" : "远程断开，正在重连", online);
+      setConnection(online ? "WebRTC · " + window.stupidRemote.route : "远程断开，正在重连", online);
     });
     return;
   }
@@ -930,9 +965,8 @@ function trimFileCache() {
 }
 
 function previewData(kind, file, need) {
-  const task = state.task;
-  if (!task || !file) return { record: null, data: null };
-  const record = state.fileCache.get(fileCacheKey(task.id, file.path)) || null;
+  if (!file) return { record: null, data: null };
+  const record = state.fileCache.get(fileCacheKey(file.taskId, file.path)) || null;
   const data = record
     ? need === "image"
       ? record.url
@@ -946,9 +980,9 @@ function previewData(kind, file, need) {
 }
 
 async function loadPreviewData(kind, file, need) {
-  const task = state.task;
-  if (!task || !file || need === "none") return;
-  const key = fileCacheKey(task.id, file.path);
+  if (!file || need === "none") return;
+  const taskId = file.taskId;
+  const key = fileCacheKey(taskId, file.path);
   let record = state.fileCache.get(key);
   if (!record) {
     record = newCacheRecord();
@@ -968,7 +1002,7 @@ async function loadPreviewData(kind, file, need) {
     }
     record.error = "";
     if (!record.blob) {
-      const response = await request("/api/tasks/" + encodeURIComponent(task.id) + "/file?path=" + encodeURIComponent(file.path));
+      const response = await request("/api/tasks/" + encodeURIComponent(taskId) + "/file?path=" + encodeURIComponent(file.path));
       record.blob = await response.blob();
     }
     if (need === "image" && !record.url) record.url = URL.createObjectURL(record.blob);
@@ -978,7 +1012,7 @@ async function loadPreviewData(kind, file, need) {
     record.error = error.message;
   } finally {
     record.pending.delete(need);
-    if (state.task && state.task.id === task.id) {
+    if (filesForScope().some((item) => fileKey(item) === fileKey(file))) {
       renderPreviewArea("artifact");
       renderPreviewArea("file");
       if (state.viewerOpen) renderViewer();
@@ -1015,12 +1049,12 @@ async function loadArtifactBlob(taskId, path) {
 }
 
 async function buildHtmlPreview(htmlText, file) {
-  const task = state.task;
-  if (!task) return "";
+  const taskId = file.taskId;
   const documentNode = new DOMParser().parseFromString(htmlText, "text/html");
   documentNode.querySelectorAll("script, iframe, object, embed, form").forEach((node) => node.remove());
-  const known = new Set(filesOfTask().map((item) => item.path));
-  const sizes = new Map(filesOfTask().map((item) => [item.path, item.size]));
+  const siblings = state.artifactFiles.filter((item) => item.taskId === taskId);
+  const known = new Set(siblings.map((item) => item.path));
+  const sizes = new Map(siblings.map((item) => [item.path, item.size]));
   const baseDir = fileFolder(file.path);
   let missing = 0;
   let external = 0;
@@ -1044,7 +1078,7 @@ async function buildHtmlPreview(htmlText, file) {
     }
     budget -= sizes.get(resolved) || 0;
     try {
-      const record = await loadArtifactBlob(task.id, resolved);
+      const record = await loadArtifactBlob(taskId, resolved);
       if (!record.url) record.url = URL.createObjectURL(record.blob);
       node.setAttribute(attribute, record.url);
     } catch {
@@ -1067,7 +1101,7 @@ async function buildHtmlPreview(htmlText, file) {
       return;
     }
     try {
-      const record = await loadArtifactBlob(task.id, resolved);
+      const record = await loadArtifactBlob(taskId, resolved);
       if (record.text == null) record.text = await record.blob.text();
       node.setAttribute("href", URL.createObjectURL(new Blob([record.text], { type: "text/css" })));
     } catch {
@@ -1085,11 +1119,12 @@ async function buildHtmlPreview(htmlText, file) {
 
 /* ------------------------------ 下载 / 复制 ------------------------------ */
 
-async function downloadFile(path) {
-  if (!state.task || !path) return;
+async function downloadFile(file) {
+  if (!file) return;
+  const path = file.path;
   try {
     const response = await request(
-      "/api/tasks/" + encodeURIComponent(state.task.id) + "/file?path=" + encodeURIComponent(path)
+      "/api/tasks/" + encodeURIComponent(file.taskId) + "/file?path=" + encodeURIComponent(path)
     );
     const blob = await response.blob();
     const url = URL.createObjectURL(blob);
@@ -1152,7 +1187,7 @@ function renderHeader() {
   $("sessionTitle").textContent = session
     ? truncate(session.title, 42)
     : (task ? truncate(firstLine(task.text), 42) : "尚未选择会话");
-  const files = task && Array.isArray(task.files) ? task.files.length : 0;
+  const files = filesForScope().length;
   ["segCountArtifacts", "segCountFiles"].forEach((id) => {
     const node = $(id);
     node.textContent = String(files);
@@ -1391,6 +1426,22 @@ function buildToolAction(task, call) {
   toggle.appendChild(make("span", "action-time", formatClock(call.startedAt)));
   if (expandable) toggle.appendChild(iconEl("chevron-down", "icon action-chevron"));
   action.appendChild(toggle);
+  if (!finished && task.status === "running") {
+    const stop = make("button", "chip", "中止工具并继续");
+    stop.type = "button";
+    stop.addEventListener("click", async () => {
+      stop.disabled = true;
+      try {
+        await request("/api/tasks/" + encodeURIComponent(task.id) + "/interrupt-tool?callId=" + encodeURIComponent(call.callId), { method: "POST" });
+        showToast("已请求中止工具，Agent 将继续执行");
+        await refresh();
+      } catch (error) {
+        showToast(error.message, "error");
+        stop.disabled = false;
+      }
+    });
+    action.appendChild(stop);
+  }
 
   if (expandable && open) {
     const detail = make("div", "action-detail");
@@ -1503,6 +1554,10 @@ function appendTurn(fragment, task, viewState) {
     const body = make("div", "msg-text");
     body.appendChild(renderMarkdown(task.result));
     resultBubble.appendChild(body);
+    const filesButton = make("button", "chip", "查看本轮文件");
+    filesButton.type = "button";
+    filesButton.addEventListener("click", () => { void viewTurnFiles(task.id); });
+    resultBubble.appendChild(filesButton);
     fragment.appendChild(resultBubble);
   }
 
@@ -1553,12 +1608,7 @@ function renderStream() {
     const empty = make("div", "stream-empty");
     empty.appendChild(iconEl("sparkles", "icon"));
     empty.appendChild(make("h2", null, "开始一段新对话"));
-    empty.appendChild(make("p", null, "在下方输入指令。同一会话里的消息会连续执行并保留上下文，需要换个话题时点「新建会话」。"));
-    const button = make("button", "chip accent");
-    button.type = "button";
-    button.textContent = "新建会话";
-    button.addEventListener("click", () => { void createSession(); });
-    empty.appendChild(button);
+    empty.appendChild(make("p", null, "在下方输入指令，开始对话。同一会话里的消息会连续执行并保留上下文。"));
     fragment.appendChild(empty);
     stream.replaceChildren(fragment);
     if (atBottom) stream.scrollTop = stream.scrollHeight;
@@ -1581,91 +1631,55 @@ function renderStream() {
 
 /* ------------------------------ Markdown（安全 DOM 构建） ------------------------------ */
 
-function appendInline(parent, text) {
-  const pattern = /(\*\*[^*]+\*\*|`[^`]+`|\[[^\]]+\]\(https?:\/\/[^)\s]+\))/g;
-  let last = 0;
-  let match;
-  while ((match = pattern.exec(text)) !== null) {
-    if (match.index > last) parent.appendChild(document.createTextNode(text.slice(last, match.index)));
-    const token = match[0];
-    if (token.startsWith("**") && token.endsWith("**")) {
-      parent.appendChild(make("strong", null, token.slice(2, -2)));
-    } else if (token.startsWith("`") && token.endsWith("`")) {
-      parent.appendChild(make("code", null, token.slice(1, -1)));
-    } else {
-      const linkMatch = /^\[([^\]]+)\]\((https?:\/\/[^)\s]+)\)$/.exec(token);
-      if (linkMatch) {
-        const link = make("a", null, linkMatch[1]);
-        link.href = linkMatch[2];
-        link.target = "_blank";
-        link.rel = "noopener noreferrer";
-        parent.appendChild(link);
-      } else {
-        parent.appendChild(document.createTextNode(token));
-      }
-    }
-    last = match.index + token.length;
-  }
-  if (last < text.length) parent.appendChild(document.createTextNode(text.slice(last)));
+function resolveMarkdownImage(file, raw) {
+  if (!file || /^(?:[a-z][a-z0-9+.-]*:|\/\/|#)/i.test(raw)) return null;
+  // Generated articles may use a task-prefixed path rather than a document-relative path.
+  const prefix = file.taskId + "/";
+  const rooted = raw.startsWith("artifacts/" + prefix) ? raw.slice(("artifacts/" + prefix).length)
+    : raw.startsWith(prefix) ? raw.slice(prefix.length) : null;
+  const path = resolveArtifactPath(rooted === null ? fileFolder(file.path) : "./", rooted === null ? raw : rooted);
+  return state.artifactFiles.find((item) => item.taskId === file.taskId && item.path === path &&
+    (IMAGE_EXT.test(item.path) || SVG_EXT.test(item.path)) && item.size <= IMAGE_PREVIEW_MAX) || null;
 }
 
-function appendPlainText(fragment, text) {
-  const blocks = String(text || "").split(/\n{2,}/);
-  for (const block of blocks) {
-    const trimmed = block.trim();
-    if (!trimmed) continue;
-    const lines = trimmed.split("\n");
-    if (lines.length === 1 && /^#{1,3}\s+/.test(lines[0])) {
-      const level = lines[0].match(/^#+/)[0].length;
-      const heading = make("h" + Math.min(level, 3));
-      appendInline(heading, lines[0].replace(/^#{1,3}\s+/, ""));
-      fragment.appendChild(heading);
-    } else if (lines.every((line) => /^\s*[-*]\s+/.test(line))) {
-      const list = make("ul");
-      for (const line of lines) {
-        const item = make("li");
-        appendInline(item, line.replace(/^\s*[-*]\s+/, ""));
-        list.appendChild(item);
-      }
-      fragment.appendChild(list);
-    } else if (lines.every((line) => /^\s*\d+[.)]\s+/.test(line))) {
-      const list = make("ol");
-      for (const line of lines) {
-        const item = make("li");
-        appendInline(item, line.replace(/^\s*\d+[.)]\s+/, ""));
-        list.appendChild(item);
-      }
-      fragment.appendChild(list);
-    } else if (lines.every((line) => /^>\s?/.test(line))) {
-      const quote = make("blockquote");
-      appendInline(quote, lines.map((line) => line.replace(/^>\s?/, "")).join(" "));
-      fragment.appendChild(quote);
-    } else {
-      const paragraph = make("p");
-      lines.forEach((line, index) => {
-        if (index > 0) paragraph.appendChild(document.createElement("br"));
-        appendInline(paragraph, line);
-      });
-      fragment.appendChild(paragraph);
-    }
-  }
+function hydrateMarkdownImage(image, file) {
+  const raw = image.getAttribute("data-markdown-src") || "";
+  image.removeAttribute("data-markdown-src");
+  image.style.maxWidth = "100%";
+  image.style.height = "auto";
+  const fallback = () => image.replaceWith(make("span", null, "图片无法加载：" + (image.alt || raw)));
+  image.onerror = fallback;
+  const asset = resolveMarkdownImage(file, raw);
+  if (!asset) { fallback(); return; }
+  void loadArtifactBlob(asset.taskId, asset.path).then((record) => {
+    if (!record.url) record.url = URL.createObjectURL(record.blob);
+    image.src = record.url;
+  }).catch(fallback);
 }
 
-function renderMarkdown(text) {
-  const fragment = document.createDocumentFragment();
-  const source = String(text == null ? "" : text);
-  const fence = /```[^\n]*\n([\s\S]*?)```/g;
-  let last = 0;
-  let match;
-  while ((match = fence.exec(source)) !== null) {
-    appendPlainText(fragment, source.slice(last, match.index));
-    const pre = make("pre");
-    const code = make("code", null, match[1].replace(/\n$/, ""));
-    pre.appendChild(code);
-    fragment.appendChild(pre);
-    last = match.index + match[0].length;
-  }
-  appendPlainText(fragment, source.slice(last));
+function renderMarkdown(text, file) {
+  const escape = (value) => String(value || "").replace(/[&<>"']/g, (char) =>
+    ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[char]);
+  const renderer = new marked.Renderer();
+  renderer.image = ({ href, text }) =>
+    '<img data-markdown-src="' + escape(href) + '" alt="' + escape(text) + '">';
+  const html = marked.parse(String(text == null ? "" : text), { renderer, gfm: true, breaks: true, async: false });
+  const fragment = DOMPurify.sanitize(html, {
+    RETURN_DOM_FRAGMENT: true,
+    ALLOWED_TAGS: ["p", "br", "hr", "h1", "h2", "h3", "h4", "h5", "h6",
+      "blockquote", "pre", "code", "strong", "em", "del", "ul", "ol", "li",
+      "table", "thead", "tbody", "tr", "th", "td", "a", "img", "input"],
+    ALLOWED_ATTR: ["href", "title", "alt", "data-markdown-src", "start", "align", "type", "checked", "disabled"],
+    ALLOW_DATA_ATTR: false
+  });
+  fragment.querySelectorAll("a").forEach((link) => {
+    const href = link.getAttribute("href") || "";
+    if (!/^(https?:|mailto:|#)/i.test(href)) link.removeAttribute("href");
+    link.target = "_blank";
+    link.rel = "noopener noreferrer";
+  });
+  fragment.querySelectorAll("input").forEach((input) => { input.type = "checkbox"; input.disabled = true; });
+  fragment.querySelectorAll("img").forEach((image) => hydrateMarkdownImage(image, file));
   return fragment;
 }
 
@@ -1747,14 +1761,28 @@ function renderScreen() {
 
 /* ------------------------------ 渲染：制品 / 文件 ------------------------------ */
 
-function filesOfTask() {
-  return state.task && Array.isArray(state.task.files) ? state.task.files : [];
+function fileKey(file) {
+  return fileCacheKey(file.taskId, file.path);
+}
+
+function filesForScope() {
+  if (state.artifactScope === "all") return state.artifactFiles;
+  if (state.artifactScope === "message") return state.artifactFiles.filter((file) => file.taskId === state.artifactTaskId);
+  return state.artifactFiles.filter((file) => file.sessionId === state.sessionId);
 }
 
 function currentFile(kind) {
-  const files = filesOfTask();
-  const path = kind === "artifact" ? state.artifactPath : state.filePath;
-  return files.find((file) => file.path === path) || null;
+  const key = kind === "artifact" ? state.artifactPath : state.filePath;
+  return filesForScope().find((file) => fileKey(file) === key) || null;
+}
+
+async function viewTurnFiles(taskId) {
+  state.artifactScope = "message";
+  state.artifactTaskId = taskId;
+  state.artifactPath = null;
+  state.filePath = null;
+  setPane("files");
+  await refresh();
 }
 
 function renderFileList(kind) {
@@ -1762,26 +1790,45 @@ function renderFileList(kind) {
   const list = $(isArtifact ? "artifactList" : "fileTree");
   const empty = $(isArtifact ? "artifactEmpty" : "fileEmpty");
   const meta = $(isArtifact ? "artifactSideMeta" : "fileSideMeta");
-  const files = filesOfTask();
+  const files = filesForScope();
   const pathKey = isArtifact ? "artifactPath" : "filePath";
   const focusedPath = list.contains(document.activeElement) ? document.activeElement.dataset.path : null;
-  if (files.length && !files.some((file) => file.path === state[pathKey])) state[pathKey] = files[0].path;
+  if (files.length && !files.some((file) => fileKey(file) === state[pathKey])) state[pathKey] = fileKey(files[0]);
   if (!files.length) state[pathKey] = null;
   meta.textContent = String(files.length);
 
   const fragment = document.createDocumentFragment();
+  const scopeItem = make("li");
+  const scope = make("select", "file-item");
+  scope.setAttribute("aria-label", "制品范围");
+  const scopes = [["session", "当前会话的全部制品"], ["all", "全部会话的制品"]];
+  if (state.artifactTaskId) scopes.push(["message", "指定消息的制品"]);
+  for (const [value, label] of scopes) {
+    const option = make("option", null, label);
+    option.value = value;
+    option.selected = value === state.artifactScope;
+    scope.appendChild(option);
+  }
+  scope.addEventListener("change", () => {
+    state.artifactScope = scope.value;
+    state.artifactPath = null;
+    state.filePath = null;
+    renderAll();
+  });
+  scopeItem.appendChild(scope);
+  fragment.appendChild(scopeItem);
   for (const file of files) {
     const item = make("li");
     const button = make("button", "file-item");
     button.type = "button";
-    button.dataset.path = file.path;
-    if (file.path === state[pathKey]) button.setAttribute("aria-current", "true");
+    button.dataset.path = fileKey(file);
+    if (fileKey(file) === state[pathKey]) button.setAttribute("aria-current", "true");
     const badge = make("span", "file-type", fileExt(file.path));
     const metaWrap = make("span", "file-meta");
     metaWrap.appendChild(make("span", "file-name", file.path.split("/").pop() || file.path));
-    metaWrap.appendChild(make("span", "file-sub", fileFolder(file.path) + " · " + formatSize(file.size)));
+    metaWrap.appendChild(make("span", "file-sub", file.sessionTitle + " · " + file.taskTitle + " · " + fileFolder(file.path) + " · " + formatSize(file.size)));
     button.append(badge, metaWrap);
-    button.addEventListener("click", () => selectFile(kind, file.path));
+    button.addEventListener("click", () => selectFile(kind, fileKey(file)));
     item.appendChild(button);
     fragment.appendChild(item);
   }
@@ -1790,13 +1837,8 @@ function renderFileList(kind) {
     const restored = [...list.querySelectorAll(".file-item")].find((node) => node.dataset.path === focusedPath);
     if (restored) restored.focus({ preventScroll: true });
   }
-  if (!state.task) {
-    empty.textContent = "发送一条消息后查看本次任务的制品。";
-    empty.hidden = false;
-  } else {
-    empty.textContent = isArtifact ? "本任务还没有交付文件。" : "本任务还没有生成文件。";
-    empty.hidden = files.length > 0;
-  }
+  empty.textContent = "此范围内暂无制品，可切换范围查看其他文件。";
+  empty.hidden = files.length > 0;
 }
 
 function selectFile(kind, path) {
@@ -1899,7 +1941,13 @@ function renderMarkdownPreview(kind, file, surface) {
   if (previewPending(kind, file, "text", surface)) return;
   const { data } = previewData(kind, file, "text");
   const rendered = previewRefs(kind, surface).rendered;
-  rendered.replaceChildren(renderMarkdown(data || ""));
+  if (surface === "viewer") {
+    const documentBody = make("div", "viewer-document");
+    documentBody.appendChild(renderMarkdown(data || "", file));
+    rendered.replaceChildren(documentBody);
+  } else {
+    rendered.replaceChildren(renderMarkdown(data || "", file));
+  }
   showPreviewStage(kind, "rendered", surface);
 }
 
@@ -1961,11 +2009,11 @@ function renderPreviewArea(kind) {
   const nextButton = $(isArtifact ? "artifactNextBtn" : "fileNextBtn");
   const viewerButton = $(isArtifact ? "artifactViewerBtn" : "fileViewerBtn");
   const note = isArtifact ? $("artifactNote") : null;
-  const files = filesOfTask();
+  const files = filesForScope();
   const file = currentFile(kind);
   renderPreviewModes(kind, file, "main");
 
-  if (!state.task) {
+  if (!state.token) {
     title.textContent = isArtifact ? "选择一件制品" : "选择文件查看内容";
     meta.textContent = "";
     download.hidden = true;
@@ -1984,14 +2032,16 @@ function renderPreviewArea(kind) {
     nextButton.hidden = true;
     viewerButton.hidden = true;
     if (note) note.hidden = true;
-    previewMessage(kind, isArtifact ? "本任务还没有交付文件。Agent 把文件保存到任务制品目录后会出现在这里。" : "本任务还没有生成文件。", "main");
+    previewMessage(kind, isArtifact ? "此范围内暂无制品，可切换范围查看。" : "此范围内暂无文件，可切换范围查看。", "main");
     return;
   }
 
   title.textContent = file.path.split("/").pop() || file.path;
-  meta.textContent = formatSize(file.size) + " · " + fileFolder(file.path);
+  title.title = file.path;
+  meta.textContent = formatSize(file.size);
+  meta.title = file.sessionTitle + " · " + file.taskTitle + " · " + file.path;
   download.hidden = false;
-  download.onclick = () => { void downloadFile(file.path); };
+  download.onclick = () => { void downloadFile(file); };
   const multiple = files.length > 1;
   prevButton.hidden = !multiple;
   nextButton.hidden = !multiple;
@@ -2009,16 +2059,16 @@ function viewerNoteText(file) {
 }
 
 function navigateSelection(kind, delta) {
-  const files = filesOfTask();
+  const files = filesForScope();
   if (files.length < 2) return;
   const current = kind === "artifact" ? state.artifactPath : state.filePath;
-  let index = files.findIndex((file) => file.path === current);
+  let index = files.findIndex((file) => fileKey(file) === current);
   if (index === -1) index = 0;
   const target = files[(index + delta + files.length) % files.length];
   state.viewerImageActual = false;
-  selectFile(kind, target.path);
+  selectFile(kind, fileKey(target));
   if (state.viewerOpen) {
-    const selected = [...document.querySelectorAll(".file-item")].find((node) => node.dataset.path === target.path);
+    const selected = [...document.querySelectorAll(".file-item")].find((node) => node.dataset.path === fileKey(target));
     if (selected) selected.scrollIntoView({ block: "nearest" });
   }
 }
@@ -2062,16 +2112,17 @@ function renderViewer() {
     closeViewer();
     return;
   }
-  const files = filesOfTask();
-  const index = files.findIndex((item) => item.path === file.path);
+  const files = filesForScope();
+  const index = files.findIndex((item) => fileKey(item) === fileKey(file));
   const imageMode = IMAGE_EXT.test(file.path) || (SVG_EXT.test(file.path) && previewMode(kind, file) === "rendered");
   if (!imageMode) state.viewerImageActual = false;
   $("viewerTitle").textContent = file.path.split("/").pop() || file.path;
-  $("viewerMeta").textContent = formatSize(file.size) + " · " + fileFolder(file.path);
+  $("viewerMeta").textContent = formatSize(file.size);
+  $("viewerMeta").title = file.sessionTitle + " · " + file.taskTitle + " · " + file.path;
   $("viewerIndex").textContent = files.length > 1 ? (index + 1) + " / " + files.length : "";
   $("viewerPrevBtn").hidden = files.length < 2;
   $("viewerNextBtn").hidden = files.length < 2;
-  $("viewerDownloadBtn").onclick = () => { void downloadFile(file.path); };
+  $("viewerDownloadBtn").onclick = () => { void downloadFile(file); };
   $("viewerSizeBtn").hidden = !imageMode;
   $("viewerSizeBtn").textContent = state.viewerImageActual ? "适应" : "1:1";
   $("viewerImageWrap").classList.toggle("is-actual", Boolean(state.viewerImageActual));
@@ -2929,7 +2980,7 @@ function bindEvents() {
   document.querySelectorAll("[data-sim-btn]").forEach((button) => {
     button.addEventListener("click", () => applySim(button.dataset.simBtn, { announce: true }));
   });
-  ["newSessionBtn", "newSessionInlineBtn"].forEach((id) => {
+  ["newSessionInlineBtn"].forEach((id) => {
     $(id).addEventListener("click", () => { void createSession(); });
   });
   $("sessionSwitcherBtn").addEventListener("click", toggleTaskList);
@@ -2996,7 +3047,7 @@ function bindEvents() {
     const deltaY = event.changedTouches[0].clientY - (viewerTouchY == null ? 0 : viewerTouchY);
     viewerTouchX = null;
     viewerTouchY = null;
-    if (Math.abs(deltaX) > 56 && Math.abs(deltaX) > Math.abs(deltaY) * 1.4 && filesOfTask().length > 1) {
+    if (Math.abs(deltaX) > 56 && Math.abs(deltaX) > Math.abs(deltaY) * 1.4 && filesForScope().length > 1) {
       navigateSelection(state.viewerKind, deltaX < 0 ? 1 : -1);
     }
   }, { passive: true });
