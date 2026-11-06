@@ -1,0 +1,12 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>登录 · Veloce</title>
+<style>
+:root{font-family:Inter,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;color:#252236;background:#f7f6fb;color-scheme:light dark}*{box-sizing:border-box}body{margin:0;min-height:100svh;display:grid;place-items:center;padding:24px;background:radial-gradient(ellipse at 50% 0%,#7759f012,transparent 65%)}main{width:100%;max-width:400px}.brand{display:flex;align-items:center;gap:10px;font-weight:650;font-size:23px;letter-spacing:-.8px;margin-bottom:56px}.mark{display:grid;place-items:center;width:38px;height:38px;background:#7351e8;color:white;border-radius:12px;font-style:italic;font-weight:850;font-size:30px}h1{font-size:30px;letter-spacing:-1px;margin:0 0 12px}p{color:#777386;font-size:14px;line-height:1.7;margin:0 0 32px}label{display:block;font-size:13px;font-weight:600;margin:20px 0 8px}input{width:100%;border:1px solid #ddd9e8;border-radius:12px;background:#fff;padding:14px;font:inherit;color:inherit;outline:none}input:focus{border-color:#7351e8;box-shadow:0 0 0 3px #7351e81a}button{width:100%;margin-top:26px;border:0;border-radius:12px;background:#7351e8;color:white;padding:15px;font-family:inherit;font-size:14px;font-weight:600;cursor:pointer}button:disabled{opacity:.6;cursor:wait}#error{color:#c44455;font-size:13px;min-height:22px;margin-top:14px}.foot{font-size:12px;margin-top:32px;color:#918c9e}.divider{height:1px;background:#e7e3ef;margin-top:32px}@media(prefers-color-scheme:dark){:root{background:#17151e;color:#f1eef8}input{background:#211e2b;border-color:#3c354d}p{color:#aaa3b9}.divider{background:#393242}}
+</style>
+<script src="/relay-login.js" defer></script>
+</head>
+<body><main><div class="brand"><span class="mark" aria-hidden="true">v</span>veloce</div><h1>欢迎回来</h1><p>登录后，连接你的工作区。<br>让任务继续，随时掌握进度。</p>
+<form id="accountForm"><label for="username">账号</label><input id="username" name="username" autocomplete="username" required maxlength="256" autofocus><label for="password">密码</label><input id="password" name="password" type="password" autocomplete="current-password" required maxlength="1024"><button id="submit" type="submit">登录 →</button><div id="error" role="alert" aria-live="polite"></div></form><div class="divider"></div><p class="foot">登录成功后，使用实例访问密钥连接任务台。</p></main></body></html>

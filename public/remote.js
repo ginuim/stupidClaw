@@ -45,6 +45,7 @@
       }
       ws.onopen = () => ws.send(JSON.stringify({ role: "client", token }));
       ws.onclose = (event) => {
+        if (event.code === 4003) { location.replace("/login"); }
         const error = new Error(event.code === 4001 ? "访问密钥无效" : "本机离线或信令连接中断");
         if (event.code === 4001) error.status = 401;
         fail(error);
@@ -57,6 +58,7 @@
           if (msg.type === "answer") { await pc.setRemoteDescription({ type: "answer", sdp: msg.sdp }); return; }
           if (msg.type !== "ready") return;
           if (!window.RTCPeerConnection) throw new Error("当前浏览器不支持 WebRTC");
+          window.dispatchEvent(new CustomEvent("stupid-instance", { detail: msg.instance || "" }));
           progress("connecting");
           pc = new RTCPeerConnection({ iceServers: msg.iceServers });
           channel = pc.createDataChannel("tasks", { ordered: true });
@@ -95,6 +97,80 @@
     });
     return opening;
   }
+  document.addEventListener("DOMContentLoaded", () => {
+    const bar = document.createElement("div");
+    bar.className = "account-actions";
+    const label = document.createElement("span"); label.className = "topbar-label"; label.style.cssText = "overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:88px";
+    const logout = document.createElement("button"); logout.textContent = "退出账号";
+    logout.style.cssText = "border:1px solid #8885;border-radius:8px;padding:6px 10px;background:Canvas;color:CanvasText;cursor:pointer";
+    logout.onclick = async (event) => {
+      const control = event.currentTarget;
+      control.disabled = true;
+      try {
+        const response = await fetch("/auth/logout", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
+        if (!response.ok) throw new Error();
+        close(); sessionStorage.removeItem("stupidTaskToken"); location.replace("/login");
+      } catch { control.disabled = false; control.textContent = "退出失败，重试"; }
+    };
+    const change = logout.cloneNode(true); change.textContent = "修改密码";
+    const dialog = document.createElement("dialog");
+    dialog.style.cssText = "width:min(420px,calc(100% - 32px));border:1px solid #8885;border-radius:18px;padding:28px;background:Canvas;color:CanvasText";
+    dialog.innerHTML = `<form id="passwordForm"><h2 style="margin:0 0 12px">修改密码</h2><p style="font-size:13px;opacity:.7">修改后请用新密码重新登录。</p>
+      <label>当前密码<input name="currentPassword" type="password" autocomplete="current-password" required maxlength="1024"></label>
+      <label>新密码<input name="newPassword" type="password" autocomplete="new-password" required minlength="16" maxlength="1024" placeholder="至少 16 个字符"></label>
+      <label>确认新密码<input name="confirmPassword" type="password" autocomplete="new-password" required minlength="16" maxlength="1024"></label>
+      <p role="alert" style="color:#d25365;font-size:13px"></p><div style="display:flex;gap:12px;justify-content:flex-end"><button type="button" id="passwordCancel">取消</button><button type="submit">保存密码</button></div></form>`;
+    dialog.setAttribute("aria-label", "修改密码");
+    dialog.querySelectorAll("label").forEach((node) => { node.style.cssText = "display:block;font-size:13px;margin-top:18px"; });
+    dialog.querySelectorAll("input").forEach((node) => { node.style.cssText = "display:block;box-sizing:border-box;width:100%;margin-top:8px;padding:12px;border:1px solid #8885;border-radius:8px;background:Canvas;color:CanvasText;font:inherit"; });
+    dialog.querySelectorAll("button").forEach((node) => { node.style.cssText = logout.style.cssText; });
+    const form = dialog.querySelector("form");
+    const error = dialog.querySelector('[role="alert"]');
+    change.onclick = () => { form.reset(); error.textContent = ""; dialog.showModal(); };
+    dialog.querySelector("#passwordCancel").onclick = () => dialog.close();
+    form.onsubmit = async (event) => {
+      event.preventDefault();
+      const submit = form.querySelector('[type="submit"]');
+      if (submit.disabled) return;
+      error.textContent = "";
+      const values = Object.fromEntries(new FormData(form));
+      if (values.newPassword !== values.confirmPassword) { error.textContent = "两次输入的新密码不一致。"; return; }
+      submit.disabled = true; submit.textContent = "正在保存…";
+      try {
+        const response = await fetch("/auth/password", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(values) });
+        if (response.status === 401) { location.replace("/login"); return; }
+        if (!response.ok) throw new Error(await response.text());
+        close(); sessionStorage.removeItem("stupidTaskToken"); location.replace("/login");
+      } catch (failure) { error.textContent = failure.message || "保存失败，请重试。"; }
+      finally { submit.disabled = false; submit.textContent = "保存密码"; }
+    };
+    document.body.append(dialog);
+
+    const icon = (node, name, title) => {
+      node.className = "icon-btn plain"; node.removeAttribute("style");
+      node.title = title; node.setAttribute("aria-label", title);
+      node.innerHTML = `<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${name}</svg>`;
+    };
+    icon(change, '<rect x="4" y="10" width="16" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3M12 14v3"/>', "修改密码");
+    icon(logout, '<path d="M9 4H4v16h5M10 12h11m-4-4 4 4-4 4"/>', "退出账号");
+    bar.append(label, change, logout);
+    document.querySelector(".login-top-actions").append(bar);
+    const boardBar = bar.cloneNode(true);
+    document.querySelector(".topbar-actions").append(boardBar);
+    boardBar.querySelectorAll("button")[0].onclick = change.onclick;
+    boardBar.querySelectorAll("button")[1].onclick = logout.onclick;
+    void fetch("/auth/me").then((response) => response.json()).then((user) => {
+      if (!user.admin) return;
+      for (const target of [bar, boardBar]) {
+        const link = document.createElement("a"); link.href = "/admin"; link.title = "用户与密钥管理"; link.setAttribute("aria-label", "用户与密钥管理");
+        link.className = "icon-btn plain";
+        link.innerHTML = '<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="9" cy="7" r="3"/><path d="M3 20v-2a6 6 0 0 1 12 0v2M17 4a3 3 0 0 1 0 6M19 14a5 5 0 0 1 2 4v2"/></svg>';
+        link.style.cssText = "font-size:12px;color:inherit;text-decoration:none;white-space:nowrap"; target.prepend(link);
+      }
+    }).catch(() => {});
+    const labels = [label, boardBar.querySelector("span")];
+    window.addEventListener("stupid-instance", (event) => labels.forEach((node) => { node.textContent = event.detail; node.title = event.detail; }));
+  });
   window.stupidRemote = {
     close,
     get route() { return route; },

@@ -5,3 +5,8 @@ dist
 .pnpm-store
 stupidclaw
 .repo_memory/
+
+# Local relay account data
+relay-users.json
+relay-users.json.lock
+relay-users.json.*.tmp

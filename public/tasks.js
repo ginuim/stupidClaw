@@ -2597,9 +2597,6 @@ function buildPaletteItems() {
   Object.entries(BRANDS).forEach(([key, brand]) => {
     paletteAdd(items, "品牌预览", "切换到 " + brand.name, brand.tag, "sparkles", () => applyBrand(key), ["品牌", "brand", key]);
   });
-  paletteAdd(items, "视图", "预览桌面尺寸", "", "monitor", () => applySim("desktop", { announce: true }), ["视图", "桌面"]);
-  paletteAdd(items, "视图", "预览 Pad 尺寸", "", "tablet", () => applySim("pad", { announce: true }), ["视图", "pad"]);
-  paletteAdd(items, "视图", "预览手机尺寸", "", "smartphone", () => applySim("mobile", { announce: true }), ["视图", "手机"]);
   paletteAdd(items, "面板", "打开 对话", "", "sparkles", () => openPane("chat"), ["对话", "任务"]);
   paletteAdd(items, "面板", "打开 屏幕", "", "monitor", () => openPane("screen"), ["屏幕"]);
   paletteAdd(items, "面板", "打开 制品", "", "layers", () => openPane("artifacts"), ["制品"]);
