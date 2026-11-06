@@ -85,6 +85,44 @@ DEBUG_STUPIDCLAW=1 pnpm dev
 
 ---
 
+## Telegram 报 `fetch failed`（设置了代理却不生效）
+
+**现象**：日志反复出现
+
+```
+[error] telegram polling failed: fetch failed
+```
+
+`curl https://api.telegram.org` 超时，但加上 `-x http://127.0.0.1:<port>` 后正常；Node 进程里仍然直连超时（底层是 `UND_ERR_CONNECT_TIMEOUT`，尝试连接的是 Telegram 的公网 IP）。
+
+**原因**：`@earendil-works/pi-coding-agent` 依赖 `undici@8`。该模块首次加载时会把默认 `Agent` 写入全局 dispatcher（`Symbol.for('undici.globalDispatcher.1')`，经 `Dispatcher1Wrapper` 镜像），覆盖 Node `--use-env-proxy` 创建的 `EnvHttpProxyAgent`。此后所有 `fetch`（Telegram 轮询、模型请求）都不再走代理。
+
+验证：
+
+```bash
+node --use-env-proxy -e "console.log(globalThis[Symbol.for('undici.globalDispatcher.1')].constructor.name)"
+# 输出 EnvHttpProxyAgent；import @earendil-works/pi-coding-agent 之后会变成 Dispatcher1Wrapper
+```
+
+**解法**：在应用模块加载前重新安装代理 dispatcher。仓库自带 `scripts/proxy-preload.mjs`：
+
+```bash
+NODE_OPTIONS="--import file://$PWD/scripts/proxy-preload.mjs" \
+HTTPS_PROXY=http://127.0.0.1:1235 \
+HTTP_PROXY=http://127.0.0.1:1235 \
+NO_PROXY=127.0.0.1,localhost \
+pnpm dev
+```
+
+注意：
+
+- 只设 `HTTPS_PROXY` 不生效；只加 `--use-env-proxy` 也会被 `undici@8` 覆盖。
+- `NO_PROXY` 必须包含 `127.0.0.1,localhost`，否则本机 StupidIM / 任务台请求也会被送进代理。
+- 代理端口按实际环境修改（示例 `1235` 是 HTTP 代理，SOCKS 常见 `1234`）。
+- 不需要代理的网络环境不要加这些变量。
+
+---
+
 ## Webhook 模式收不到消息
 
 Webhook 需要公网 HTTPS 地址。本地开发建议优先用 Polling 模式（`TELEGRAM_MODE=polling`）。

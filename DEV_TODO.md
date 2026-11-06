@@ -2,7 +2,14 @@
 
 每次修改或开发代码后需更新本文件，勾选已完成项。
 
-当前开发分支：`phase-20-tool-interrupt`
+当前开发分支：`phase-22-session-entry`
+
+## 运维修复（2026-11-06）
+
+- [x] 实例迁移到 `apps/veloce_tao`：`.env` 改 `PORT=8081`，history / profile / persona / skills / cron 全量迁移，cron 内绝对路径改写并校验
+- [x] 定位 Telegram `fetch failed`：`pi-coding-agent` 依赖的 `undici@8` 覆盖全局 dispatcher，`--use-env-proxy` 失效
+- [x] 新增 `scripts/proxy-preload.mjs`；`docs/troubleshooting.md` 记录原因、验证方法与启动命令
+- [x] 真机验证：8081 收到 Telegram 消息并落盘 history，回复发送无报错
 
 ## 第 20 期：手动中止工具
 
