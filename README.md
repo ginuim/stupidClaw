@@ -12,13 +12,14 @@
 - [模型配置指南](docs/models.md)
 - [常见故障排查](docs/troubleshooting.md)
 - [局域网任务台](StupidClaw-第15期-局域网任务台.md)
+- [PM2 常驻 / 多实例部署](docs/pm2-deployment.md)
 
 ## 项目边界
 
 - 只用文件系统，不引入数据库和向量库。
 - 默认 Message as UI：Telegram。
 - 默认传输模式：Long Polling；Webhook 是可选增强。
-- AI 只能读写 `.stupidClaw/`，不能碰 `src/`。
+- AI 只能读写数据目录（默认 `.stupidClaw/`，可用 `STUPID_DATA_DIR` 指定），不能碰 `src/`。
 
 ## 目录结构（当前与目标）
 
@@ -44,7 +45,7 @@ stupidClaw/
 │     ├─ memory/query_history.ts
 │     ├─ memory/update_profile.ts
 │     └─ cron/manage_cron_jobs.ts
-├─ .stupidClaw/                  # AI 沙盒区（运行时自动创建）
+├─ .stupidClaw/                  # AI 沙盒区（运行时自动创建，可用 STUPID_DATA_DIR 改位置）
 │  ├─ profile.md
 │  ├─ cron_jobs.json
 │  └─ history/YYYY-MM-DD.jsonl

@@ -24,7 +24,10 @@ interface CronJobFile {
   jobs: CronJob[];
 }
 
-const CRON_JOBS_PATH = resolveSafePath("cron_jobs.json");
+// 延迟解析：数据目录由 STUPID_DATA_DIR 决定，模块加载时 dotenv 可能还没跑
+function cronJobsPath(): string {
+  return resolveSafePath("cron_jobs.json");
+}
 
 function normalizeJob(raw: unknown): CronJob | null {
   if (!raw || typeof raw !== "object") {
@@ -114,16 +117,16 @@ function normalizeJob(raw: unknown): CronJob | null {
 
 export async function ensureCronJobsFile(): Promise<void> {
   try {
-    await fs.access(CRON_JOBS_PATH);
+    await fs.access(cronJobsPath());
   } catch {
     const initial: CronJobFile = { jobs: [] };
-    await fs.writeFile(CRON_JOBS_PATH, JSON.stringify(initial, null, 2), "utf-8");
+    await fs.writeFile(cronJobsPath(), JSON.stringify(initial, null, 2), "utf-8");
   }
 }
 
 export async function readCronJobs(): Promise<CronJob[]> {
   await ensureCronJobsFile();
-  const raw = await fs.readFile(CRON_JOBS_PATH, "utf-8");
+  const raw = await fs.readFile(cronJobsPath(), "utf-8");
 
   try {
     const parsed = JSON.parse(raw) as { jobs?: unknown };
@@ -138,11 +141,11 @@ export async function readCronJobs(): Promise<CronJob[]> {
 
 export async function writeCronJobs(jobs: CronJob[]): Promise<void> {
   const payload: CronJobFile = { jobs };
-  await fs.writeFile(CRON_JOBS_PATH, JSON.stringify(payload, null, 2), "utf-8");
+  await fs.writeFile(cronJobsPath(), JSON.stringify(payload, null, 2), "utf-8");
 }
 
 export function getCronJobsPath(): string {
-  return CRON_JOBS_PATH;
+  return cronJobsPath();
 }
 
 export function createCronJobId(now = new Date()): string {

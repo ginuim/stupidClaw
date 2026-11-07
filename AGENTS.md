@@ -6,7 +6,7 @@
 
 ## 项目简介
 
-StupidClaw 是一个极简本地 Agent，基于 `@mariozechner/pi-coding-agent`（pi-mono）底座构建，通过 Telegram Bot 或内置网页端 IM（StupidIM）与用户交互。AI 只能读写 `.stupidClaw/` 沙盒目录，以纯文本文件管理记忆，无数据库依赖。
+StupidClaw 是一个极简本地 Agent，基于 `@mariozechner/pi-coding-agent`（pi-mono）底座构建，通过 Telegram Bot 或内置网页端 IM（StupidIM）与用户交互。AI 只能读写数据目录（默认 `.stupidClaw/`，可用 `STUPID_DATA_DIR` 指定），以纯文本文件管理记忆，无数据库依赖。
 
 ---
 

@@ -12,22 +12,25 @@ const BUILTIN_SKILLS_DIR = fileURLToPath(
   new URL("../../builtin-skills", import.meta.url)
 );
 
-const PROJECT_SKILL_DIRS = [
-  {
-    dir: resolveSafePath("skills"),
-    source: "project:.stupidClaw/skills"
-  },
-  {
-    dir: BUILTIN_SKILLS_DIR,
-    source: "builtin"
-  }
-];
+// 延后到调用时解析：数据目录由 STUPID_DATA_DIR 决定，模块加载时 dotenv 可能还没跑
+function projectSkillDirs(): Array<{ dir: string; source: string }> {
+  return [
+    {
+      dir: resolveSafePath("skills"),
+      source: "project:skills"
+    },
+    {
+      dir: BUILTIN_SKILLS_DIR,
+      source: "builtin"
+    }
+  ];
+}
 
 export function loadStandardFileSkills(): Skill[] {
   const all: Skill[] = [];
   const seen = new Set<string>();
 
-  for (const item of PROJECT_SKILL_DIRS) {
+  for (const item of projectSkillDirs()) {
     if (!fs.existsSync(item.dir) || !fs.statSync(item.dir).isDirectory()) {
       continue;
     }

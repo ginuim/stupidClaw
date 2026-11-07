@@ -6,7 +6,11 @@ import dotenv from "dotenv";
 import { startCronScheduler } from "./cron.js";
 import { chat } from "./engine.js";
 import { isHistoryEmpty } from "./memory/history-store.js";
-import { ensureWorkspaceDirs, resolveSafePath } from "./memory/workspace-path.js";
+import {
+  ensureWorkspaceDirs,
+  getStupidClawRootPath,
+  resolveSafePath
+} from "./memory/workspace-path.js";
 import { createSkillRegistry } from "./skills/registry.js";
 import { startTransport } from "./transport/index.js";
 import { reportImProgress } from "./transport/progress.js";
@@ -47,32 +51,77 @@ if (noEnvFile) {
   console.warn(`[hint]   npx stupid-claw init`);
 }
 
-const WORKSPACE_DIR = path.resolve(process.cwd(), ".stupidClaw");
-const LOCK_FILE = path.resolve(WORKSPACE_DIR, "polling.lock");
+// 数据目录可由 STUPID_DATA_DIR 指定，锁文件也随之落在各自的数据目录里，
+// 因此多实例可以共用同一份代码、各自独立跑。
+function getLockFilePath(): string {
+  return path.resolve(getStupidClawRootPath(), "polling.lock");
+}
 
-function acquireSingleInstanceLock(): void {
-  fs.mkdirSync(WORKSPACE_DIR, { recursive: true });
+function readLockPid(lockFile: string): number | null {
   try {
-    const fd = fs.openSync(LOCK_FILE, "wx");
-    fs.writeFileSync(fd, String(process.pid));
-    fs.closeSync(fd);
-  } catch (error) {
-    const code =
-      typeof error === "object" && error && "code" in error
-        ? String((error as { code?: string }).code)
-        : "";
-    if (code === "EEXIST") {
-      throw new Error(
-        `Another polling instance is already running (lock file: ${LOCK_FILE})`
-      );
-    }
-    throw error;
+    const pid = Number(fs.readFileSync(lockFile, "utf-8").trim());
+    return Number.isInteger(pid) && pid > 0 ? pid : null;
+  } catch {
+    return null;
   }
 }
 
+function isProcessAlive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    // EPERM 说明进程存在，只是没权限给它发信号
+    return (error as NodeJS.ErrnoException).code === "EPERM";
+  }
+}
+
+function acquireSingleInstanceLock(): void {
+  fs.mkdirSync(getStupidClawRootPath(), { recursive: true });
+  const lockFile = getLockFilePath();
+
+  // 先尝试一次；EEXIST 时看持有者是否还活着，已死（kill -9 / 断电 / pm2 强杀）
+  // 就当作残留锁清掉重试，避免崩溃后永远起不来。
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    try {
+      const fd = fs.openSync(lockFile, "wx");
+      fs.writeFileSync(fd, String(process.pid));
+      fs.closeSync(fd);
+      return;
+    } catch (error) {
+      const code =
+        typeof error === "object" && error && "code" in error
+          ? String((error as { code?: string }).code)
+          : "";
+      if (code !== "EEXIST") {
+        throw error;
+      }
+
+      const holder = readLockPid(lockFile);
+      if (holder !== null && isProcessAlive(holder)) {
+        throw new Error(
+          `Another polling instance is already running (pid ${holder}, lock file: ${lockFile})`
+        );
+      }
+
+      console.warn(
+        `[warn] 清理残留的单实例锁（pid ${holder ?? "unknown"} 已不存在）: ${lockFile}`
+      );
+      try {
+        fs.unlinkSync(lockFile);
+      } catch {
+        // 别人刚好一起清掉了，忽略
+      }
+    }
+  }
+
+  throw new Error(`无法获取单实例锁（lock file: ${lockFile}）`);
+}
+
 function releaseSingleInstanceLock(): void {
-  if (fs.existsSync(LOCK_FILE)) {
-    fs.unlinkSync(LOCK_FILE);
+  const lockFile = getLockFilePath();
+  if (fs.existsSync(lockFile)) {
+    fs.unlinkSync(lockFile);
   }
 }
 

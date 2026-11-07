@@ -4,8 +4,6 @@ import { Type } from "@earendil-works/pi-ai";
 import { resolveSafePath } from "../../memory/workspace-path.js";
 import type { SkillDefinition } from "../contracts.js";
 
-const PROJECT_SKILLS_ROOT = resolveSafePath("skills");
-
 // pi-coding-agent 要求：name 只能包含小写字母、数字、连字符，且必须与父目录同名
 function normalizeSkillName(name: string): string {
   return name
@@ -146,7 +144,7 @@ export function createSkillCreatorSkill(): SkillDefinition {
           };
         }
 
-        const skillDir = path.join(PROJECT_SKILLS_ROOT, normalizedName);
+        const skillDir = path.join(resolveSafePath("skills"), normalizedName);
         const filePath = path.join(skillDir, "SKILL.md");
 
         // ── read ──────────────────────────────────────────────────────────

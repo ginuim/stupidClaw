@@ -14,19 +14,17 @@
 
 解法：`cp .env.example .env`，然后填入 BotFather 给你的 token。
 
-**原因 2：重复启动（lock 文件残留）**
+**原因 2：真有另一个实例在跑**
 
 ```
-[fatal] Another polling instance is already running (lock file: .stupidClaw/polling.lock)
+[fatal] Another polling instance is already running (pid 12345, lock file: .stupidClaw/polling.lock)
 ```
 
-上次进程未正常退出，锁文件没有清理。
+同一个数据目录（默认 `.stupidClaw/`，可用 `STUPID_DATA_DIR` 改）同时只能跑一个实例。
+先停掉旧进程；如果确认是残留锁（报错里的 pid 已经不存在），程序启动时会自动清理并打印
+`[warn] 清理残留的单实例锁（pid ... 已不存在）`，不用手动干预。
 
-```bash
-rm .stupidClaw/polling.lock
-```
-
-再重启即可。正常退出（Ctrl+C 或 SIGTERM）会自动清理锁文件。
+想同时跑多个实例，就给每个实例配置不同的 `STUPID_DATA_DIR`（端口、Bot Token 也要分开）。
 
 ---
 

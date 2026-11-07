@@ -105,7 +105,10 @@ const chatSessions = new Map<string, ChatSession>();
 const chatTurns = new Map<string, Promise<ChatOutput>>();
 const DEBUG_ENGINE = process.env.DEBUG_STUPIDCLAW === "1";
 const DEBUG_PROMPT = process.env.DEBUG_PROMPT === "1";
-const WORKSPACE_ROOT = resolveSafePath("workspace");
+// 延迟解析：工作区根目录随 STUPID_DATA_DIR 变化
+function workspaceRoot(): string {
+  return resolveSafePath("workspace");
+}
 let startupConfigLogged = false;
 
 function debugLog(message: string): void {
@@ -457,7 +460,7 @@ async function createChatSession(chatId: string): Promise<ChatSession | null> {
           selectedProvider: model.provider,
           selectedModelId: model.id,
           selectedBaseUrl: model.baseUrl,
-          workspaceRoot: WORKSPACE_ROOT,
+          workspaceRoot: workspaceRoot(),
           sharedContext: resolveSharedContextKey() ?? "(disabled)",
           debugEnabled: DEBUG_ENGINE
         },
@@ -467,7 +470,7 @@ async function createChatSession(chatId: string): Promise<ChatSession | null> {
     );
   }
 
-  fs.mkdirSync(WORKSPACE_ROOT, { recursive: true });
+  fs.mkdirSync(workspaceRoot(), { recursive: true });
   const [persona, profile] = await Promise.all([readPersona(), readProfileMarkdown()]);
   // 共享会话可能被不同渠道复用，技能默认 chatId 必须跟着当前轮走。
   const identity = { chatId };
@@ -480,7 +483,7 @@ async function createChatSession(chatId: string): Promise<ChatSession | null> {
   const fileSkillsPrompt = fileSkills.length > 0 ? formatSkillsForPrompt(fileSkills) : "";
 
   const loader = new DefaultResourceLoader({
-    cwd: WORKSPACE_ROOT,
+    cwd: workspaceRoot(),
     agentDir: getAgentDir(),
     noExtensions: true,
     noSkills: true,
@@ -497,19 +500,19 @@ async function createChatSession(chatId: string): Promise<ChatSession | null> {
   }
 
   const toolControl = new ToolControl();
-  const bash = createTimedBashTool(WORKSPACE_ROOT);
+  const bash = createTimedBashTool(workspaceRoot());
   const controlledTools = [
     toolControl.wrap(bash),
-    toolControl.wrap(createReadToolDefinition(WORKSPACE_ROOT)),
-    toolControl.wrap(createWriteToolDefinition(WORKSPACE_ROOT)),
-    toolControl.wrap(createEditToolDefinition(WORKSPACE_ROOT)),
+    toolControl.wrap(createReadToolDefinition(workspaceRoot())),
+    toolControl.wrap(createWriteToolDefinition(workspaceRoot())),
+    toolControl.wrap(createEditToolDefinition(workspaceRoot())),
     ...skillRegistry.all.map((skill) => toolControl.wrap(skill.tool))
   ];
   let session: AgentSession;
   try {
     ({ session } = await createAgentSession({
       modelRuntime,
-      cwd: WORKSPACE_ROOT,
+      cwd: workspaceRoot(),
       model,
       sessionManager: SessionManager.inMemory(),
       tools: ["read", "bash", "edit", "write", ...skillRegistry.all.map((skill) => skill.tool.name)],

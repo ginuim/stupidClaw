@@ -15,8 +15,10 @@ interface ProfileData {
   constraints: string[];
 }
 
-const WORKSPACE_DIR = getStupidClawRootPath();
-const PROFILE_PATH = resolveSafePath("profile.md");
+// 延迟解析：数据目录可能在 .env 里配置，模块加载时 dotenv 还没跑
+function profilePath(): string {
+  return resolveSafePath("profile.md");
+}
 const SECTION_KEYS: ProfileSection[] = [
   "stable_facts",
   "preferences",
@@ -101,17 +103,17 @@ function toMarkdown(data: ProfileData): string {
 }
 
 async function ensureProfileFile(): Promise<void> {
-  await fs.mkdir(WORKSPACE_DIR, { recursive: true });
+  await fs.mkdir(getStupidClawRootPath(), { recursive: true });
   try {
-    await fs.access(PROFILE_PATH);
+    await fs.access(profilePath());
   } catch {
-    await fs.writeFile(PROFILE_PATH, toMarkdown(createEmptyProfileData()), "utf-8");
+    await fs.writeFile(profilePath(), toMarkdown(createEmptyProfileData()), "utf-8");
   }
 }
 
 export async function readProfileMarkdown(): Promise<string> {
   await ensureProfileFile();
-  return fs.readFile(PROFILE_PATH, "utf-8");
+  return fs.readFile(profilePath(), "utf-8");
 }
 
 export async function updateProfile(input: UpdateProfileInput): Promise<ProfileData> {
@@ -126,6 +128,6 @@ export async function updateProfile(input: UpdateProfileInput): Promise<ProfileD
     data[input.section] = uniqueFacts([...data[input.section], ...normalizedFacts]);
   }
 
-  await fs.writeFile(PROFILE_PATH, toMarkdown(data), "utf-8");
+  await fs.writeFile(profilePath(), toMarkdown(data), "utf-8");
   return data;
 }
