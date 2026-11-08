@@ -38,7 +38,7 @@ pnpm --version
 在新电脑终端执行：
 
 ```bash
-git clone -b phase-22-session-entry https://github.com/ginuim/veloce.git
+git clone -b phase-24-mobile-header https://github.com/ginuim/veloce.git
 cd veloce
 pnpm install --frozen-lockfile
 ```
@@ -46,12 +46,12 @@ pnpm install --frozen-lockfile
 仓库是私有的，GitHub 可能要求完成认证。也可以使用已配置好密钥的 SSH 地址：
 
 ```bash
-git clone -b phase-22-session-entry git@github.com:ginuim/veloce.git
+git clone -b phase-24-mobile-header git@github.com:ginuim/veloce.git
 cd veloce
 pnpm install --frozen-lockfile
 ```
 
-截至 2026-11-06，`phase-22-session-entry` 是已推送且包含本机远程连接功能的分支；多用户管理和手机页面的更新已部署到服务器，但本地后续代码尚未推送。上述已推送分支使用现有主机信令协议，可以连接新版服务器。不要假设默认 `main` 已包含这次所有更新。
+本指南使用已推送的 `phase-24-mobile-header` 分支，包含多用户管理、远程连接和手机界面更新。克隆时请指定该分支，不要假设默认 `main` 已包含这些更新。
 
 ## 四、配置新电脑
 
@@ -82,6 +82,26 @@ STUPID_RELAY_URL=wss://veloce.reaidea.com/signal
 
 模型和 API Key 可按实际供应商替换；其他模型的字段可参考仓库的 `.env.example`。`STUPID_TASK_TOKEN` 必须与管理页中 `office-pc` 的密钥完全一致，不是网站登录密码。`STUPID_TASK_PORT` 是新电脑本地任务台的端口；通常用默认 `8788` 即可，不需要在路由器上开放端口。
 
+### 哪些 relay 参数需要填写？
+
+`.env` 是当前电脑的实际配置，`.env.example` 是包含多种运行方式的模板，两者不需要每一项都一样。连接现有 `veloce.reaidea.com` 时，只启用“执行主机”部分即可。
+
+| 参数 | 配置位置与用途 |
+| --- | --- |
+| `STUPID_TASK_TOKEN` | 新电脑 `.env`：填写管理员网页生成的实例密钥 |
+| `STUPID_RELAY_URL` | 新电脑 `.env`：填写 `wss://veloce.reaidea.com/signal` |
+| `STUPID_TASK_PORT` | 新电脑 `.env`：本地端口，默认 `8788`；同机多实例需不同 |
+| `STUPID_TASK_HOST` | 新电脑 `.env`：默认 `127.0.0.1`，通过公网 relay 连接时无需改为 `0.0.0.0` |
+| `STUPID_RELAY_HOST` / `STUPID_RELAY_PORT` | 仅信令服务器：监听地址和端口，新电脑不用填 |
+| `STUPID_RELAY_USERS_FILE` | 仅信令服务器：网站用户与实例配置 JSON 路径，新电脑不用填 |
+| `STUPID_RELAY_INSTANCES` | 仅信令服务器首次初始化：实例与密钥映射，新电脑不用填 |
+| `STUPID_RELAY_USERNAME` / `STUPID_RELAY_PASSWORD` | 仅信令服务器的旧单账号模式，新电脑不用填 |
+| `STUPID_ICE_SERVERS` | 仅信令服务器：STUN/TURN 配置，自动下发给两端，新电脑不用填 |
+
+网站账号和密码只在网页登录时输入，不需要保存到执行主机的 `.env`。`STUPID_TASK_PORT` 与 `STUPID_RELAY_PORT` 是不同机器上不同服务的端口，不需要设成一样。
+
+### 多实例部署
+
 同一台电脑运行多套实例时，应分别放在不同目录、分别配置 `.env`，并使用不同本地端口，例如 `8788` 和 `8789`。每套使用不同的实例密钥，并从各自目录启动。各目录的 `.stupidClaw/` 会分别保存运行数据；系统账户、外部工具与部分用户级配置仍可能共享，需要强隔离时应使用独立系统用户或容器。
 
 ## 五、启动并连接
@@ -101,6 +121,8 @@ pnpm dev
 登录网站不要求新电脑在线；连接实例则要求新电脑上的进程在线。关闭终端或电脑休眠会使该主机离线。重新启动后它会尝试重新连接。
 
 ## 六、常见问题
+
+**为什么 `.env` 与 `.env.example` 的 relay 参数不一样？** 模板同时展示执行主机与信令服务器两种运行方式。本机 `.env` 只需自己的模型配置、实例密钥和 relay 地址；不用补齐服务器专用参数。复制模板后，带 `#` 的配置默认不启用。
 
 **网页提示访问密钥无效。** 确认输入的是实例密钥，而非网站密码或模型 API Key；确认管理员已给当前网站账号分配该实例权限。密钥在网页更新后，也要同步更新主机 `.env` 并重启进程。
 
