@@ -16,8 +16,11 @@ test("公网信令鉴权、页面与真实 DataChannel 任务闭环", { timeout:
   const directory = await fs.mkdtemp(path.join(os.tmpdir(), "stupid-remote-"));
   const workspace = path.join(directory, "workspace");
   await fs.mkdir(workspace);
-  const board = new TaskBoard(path.join(directory, "tasks"), workspace, async ({ text, signal }) => {
-    if (text === "等待取消") await new Promise((resolve) => signal?.addEventListener("abort", resolve, { once: true }));
+  const board = new TaskBoard(path.join(directory, "tasks"), workspace, async ({ text, signal, onSteerControl }) => {
+    if (text === "等待取消") {
+      onSteerControl?.((_text, delivered) => delivered());
+      await new Promise((resolve) => signal?.addEventListener("abort", resolve, { once: true }));
+    }
     signal?.throwIfAborted();
     return { replyText: "远程完成" };
   });
@@ -45,6 +48,9 @@ test("公网信令鉴权、页面与真实 DataChannel 任务闭环", { timeout:
     await fs.rm(directory, { recursive: true, force: true });
   });
   const page = await fetch(`http://127.0.0.1:${port}/tasks`).then((r) => r.text());
+  const highlight = await fetch(`http://127.0.0.1:${port}/vendor/highlight.js`);
+  assert.equal(highlight.status, 200);
+  await highlight.arrayBuffer();
   assert.ok(page.includes('<script src="/remote.js"></script>'));
   const unauthorized = new WebSocket(signalUrl); sockets.push(unauthorized);
   await once(unauthorized, "open");
@@ -78,7 +84,8 @@ test("公网信令鉴权、页面与真实 DataChannel 任务闭环", { timeout:
       const error = events.find((e) => e.id === id && e.type === "error");
       if (error) throw new Error(error.error);
       if (events.some((e) => e.id === id && e.type === "end")) {
-        return { status: events.find((e) => e.id === id && e.type === "response").status,
+        const response = events.find((e) => e.id === id && e.type === "response");
+        return { status: response.status, headers: response.headers,
           body: Buffer.from(events.filter((e) => e.id === id && e.type === "chunk").map((e) => e.data).join(""), "base64").toString() };
       }
       await new Promise((r) => setTimeout(r, 10));
@@ -103,6 +110,13 @@ test("公网信令鉴权、页面与真实 DataChannel 任务闭环", { timeout:
   assert.deepEqual(JSON.parse(result.body).modelSelection, { model: "ollama:rpc-test", thinkingLevel: "off" });
   assert.ok(events.some((e) => e.type === "changed"));
   const blocked = JSON.parse((await request("/api/tasks", "POST", JSON.stringify({ text: "等待取消" }))).body).id;
+  const steering = JSON.stringify({ text: "调整远程任务" });
+  assert.equal((await request(`/api/tasks/${id}/steer`, "POST", steering)).status, 409);
+  assert.equal((await request(`/api/tasks/${blocked}/steer`, "POST", steering, "Bearer wrong")).status, 401);
+  assert.equal((await request(`/api/tasks/${blocked}/steer`, "POST", steering)).status, 202);
+  assert.deepEqual(JSON.parse((await request(`/api/tasks/${blocked}`)).body).steering,
+    [{ text: "调整远程任务", delivered: true }]);
+  assert.equal((await request(`/api/tasks/${blocked}/cancel?queued=1`, "POST")).status, 409);
   assert.equal((await request(`/api/tasks/${blocked}/cancel`, "POST")).status, 200);
   const retried = await request(`/api/tasks/${blocked}/retry`, "POST");
   assert.equal(retried.status, 201);
@@ -113,6 +127,12 @@ test("公网信令鉴权、页面与真实 DataChannel 任务闭环", { timeout:
   await fs.writeFile(path.join(taskDir, "result.txt"), file);
   const download = await request(`/api/tasks/${id}/file?path=result.txt`);
   assert.equal(download.body, file);
+  for (const [filename, type] of [["tone.mp3", "audio/mpeg"], ["tone.m4a", "audio/mp4"]]) {
+    await fs.writeFile(path.join(taskDir, filename), "audio fixture bytes");
+    const audio = await request(`/api/tasks/${id}/file?path=${filename}`);
+    assert.equal(audio.headers["content-type"], type);
+    assert.equal(audio.body, "audio fixture bytes");
+  }
   assert.equal((await request(`/api/tasks/${id}/file?path=..%2Fsecret`)).status, 404);
   assert.equal((await request("/api/artifacts", "GET", undefined, "Bearer wrong")).status, 401);
   const library = await request("/api/artifacts");

@@ -37,6 +37,8 @@ const ARTIFACT_MIME: Record<string, string> = {
   ".log": "text/plain; charset=utf-8",
   ".csv": "text/csv; charset=utf-8",
   ".tsv": "text/tab-separated-values; charset=utf-8",
+  ".mp3": "audio/mpeg",
+  ".m4a": "audio/mp4",
   ".html": "text/html; charset=utf-8",
   ".htm": "text/html; charset=utf-8",
   ".css": "text/css; charset=utf-8",
@@ -56,7 +58,7 @@ function json(res: ServerResponse, status: number, data: unknown): void {
   res.end(JSON.stringify(data));
 }
 
-async function readTaskText(req: IncomingMessage): Promise<{ text: string; sessionId?: string; modelSelection?: ModelSelection }> {
+async function readTaskText(req: IncomingMessage, textOnly = false): Promise<{ text: string; sessionId?: string; modelSelection?: ModelSelection }> {
   if (!req.headers["content-type"]?.startsWith("application/json")) {
     throw new RequestError(415, "需要 JSON 格式。");
   }
@@ -81,6 +83,7 @@ async function readTaskText(req: IncomingMessage): Promise<{ text: string; sessi
   if (typeof text !== "string" || !text.trim() || text.trim().length > 12_000) {
     throw new RequestError(400, "请输入 1 到 12,000 字的任务描述。");
   }
+  if (textOnly) return { text: text.trim() };
   const sessionId = (body as { sessionId?: unknown })?.sessionId;
   if (sessionId !== undefined && typeof sessionId !== "string") {
     throw new RequestError(400, "会话格式无效。");
@@ -127,8 +130,8 @@ export async function startTaskServer(board: TaskBoard, options: {
     res.setHeader("Cache-Control", "no-store");
     res.setHeader("X-Content-Type-Options", "nosniff");
     res.setHeader("Referrer-Policy", "no-referrer");
-    res.setHeader("Content-Security-Policy", "default-src 'none'; script-src 'self'; style-src 'unsafe-inline' blob:; img-src 'self' blob: data:; frame-src 'self' blob:; connect-src 'self'; frame-ancestors 'none'; form-action 'none'; base-uri 'none'");
-    if (req.method === "GET" && ["/", "/tasks", "/tasks.js", "/vendor/marked.js", "/vendor/purify.js"].includes(pathname)) {
+    res.setHeader("Content-Security-Policy", "default-src 'none'; script-src 'self'; style-src 'unsafe-inline' blob:; img-src 'self' blob: data:; media-src blob:; frame-src 'self' blob:; connect-src 'self'; frame-ancestors 'none'; form-action 'none'; base-uri 'none'");
+    if (req.method === "GET" && ["/", "/tasks", "/tasks.js", "/vendor/marked.js", "/vendor/purify.js", "/vendor/highlight.js"].includes(pathname)) {
       const isScript = pathname.endsWith(".js");
       const body = await fs.readFile(pathname.startsWith("/vendor/") ? new URL("../../public" + pathname, import.meta.url) : isScript ? script : page);
       res.writeHead(200, { "Content-Type": isScript ? "text/javascript; charset=utf-8" : "text/html; charset=utf-8" });
@@ -159,12 +162,17 @@ export async function startTaskServer(board: TaskBoard, options: {
         return json(res, 201, { id: task.id, sessionId: task.sessionId });
       }
     }
-    const match = /^\/api\/tasks\/([0-9a-f-]{36})(?:\/(cancel|retry|file|interrupt-tool))?$/.exec(pathname);
+    const match = /^\/api\/tasks\/([0-9a-f-]{36})(?:\/(cancel|retry|file|interrupt-tool|steer))?$/.exec(pathname);
     const task = match && board.get(match[1]);
     if (!match || !task) throw new RequestError(404, "找不到任务。");
     const action = match[2];
     if (req.method === "GET" && !action) {
       return json(res, 200, { ...task, files: await listArtifacts(board.workspace, task.id) });
+    }
+    if (req.method === "POST" && action === "steer") {
+      const { text } = await readTaskText(req, true);
+      if (!board.steer(task.id, text)) throw new RequestError(409, "当前无法追加指令。可用「排队发送」提交下一条消息。");
+      return json(res, 202, { status: "queued" });
     }
     if (req.method === "POST" && action === "interrupt-tool") {
       const callId = searchParams.get("callId") ?? "";
@@ -172,7 +180,10 @@ export async function startTaskServer(board: TaskBoard, options: {
       return json(res, 200, { status: "interrupting" });
     }
     if (req.method === "POST" && action === "cancel") {
-      if (!board.cancel(task.id)) throw new RequestError(409, "任务当前无法取消。");
+      const queuedOnly = searchParams.get("queued") === "1";
+      if (!board.cancel(task.id, queuedOnly)) {
+        throw new RequestError(409, queuedOnly ? "这条消息已离开队列。" : "任务当前无法取消。");
+      }
       return json(res, 200, { status: task.status });
     }
     if (req.method === "POST" && action === "retry") {

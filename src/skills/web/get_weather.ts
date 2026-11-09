@@ -1,4 +1,4 @@
-import { Type } from "@earendil-works/pi-schema";
+import { Type } from "typebox";
 import type { SkillDefinition } from "../contracts.js";
 
 interface WttrCurrentCondition {

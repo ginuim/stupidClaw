@@ -6,4 +6,6 @@ for (const [from, to] of [
   ["node_modules/dompurify/dist/purify.min.js", "purify.js"],
   ["node_modules/marked/LICENSE", "marked-LICENSE.md"],
   ["node_modules/dompurify/LICENSE", "dompurify-LICENSE"],
+  ["node_modules/@highlightjs/cdn-assets/highlight.min.js", "highlight.js"],
+  ["node_modules/@highlightjs/cdn-assets/LICENSE", "highlight-LICENSE"],
 ]) await copyFile(new URL(from, root), new URL("public/vendor/" + to, root));

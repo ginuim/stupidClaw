@@ -1,6 +1,6 @@
 import type { ToolDefinition } from "@earendil-works/pi-coding-agent";
 import type { ImageContent, TextContent } from "@earendil-works/pi-ai";
-import type { TSchema } from "@earendil-works/pi-schema";
+import type { TSchema } from "typebox";
 
 /**
  * 所有 skill 工具结果的统一长度上限。

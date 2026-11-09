@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { listArtifacts } from "./artifacts.js";
-import type { ChatInput, ChatOutput, ChatProgress } from "../engine.js";
+import type { ChatInput, ChatOutput, ChatProgress, Steer } from "../engine.js";
 
 export type TaskStatus = "queued" | "running" | "cancelling" | "completed" | "failed" | "cancelled";
 export type TaskSource = "web" | "im";
@@ -10,7 +10,12 @@ export type TaskSource = "web" | "im";
 interface TaskEvent {
   seq: number;
   at: string;
-  detail: ChatProgress | { type: "status"; status: TaskStatus };
+  detail: ChatProgress | { type: "status"; status: TaskStatus } | { type: "steering_updated" };
+}
+
+interface SteeringMessage {
+  text: string;
+  delivered: boolean;
 }
 
 interface Task {
@@ -25,6 +30,7 @@ interface Task {
   result?: string;
   error?: string;
   modelSelection?: ChatInput["modelSelection"];
+  steering?: SteeringMessage[];
   retryOf?: string;
 }
 
@@ -41,6 +47,7 @@ interface PendingTask {
   input: ChatInput;
   controller: AbortController;
   resolve: (task: Task) => void;
+  steer?: Steer;
   interruptTool?: (callId: string) => boolean;
 }
 
@@ -56,6 +63,7 @@ export interface SessionMessage {
   error?: string;
   /** 本轮开始时的计划，取自第一条 plan 事件 */
   plan?: string;
+  steering?: SteeringMessage[];
   /** 工具调用次数 */
   toolCount: number;
   /** 本轮用到的工具名，去重后最多 8 个 */
@@ -182,6 +190,7 @@ export class TaskBoard {
       text: task.text,
       status: task.status,
       createdAt: task.createdAt,
+      steering: task.steering,
       toolCount,
       tools
     };
@@ -248,6 +257,9 @@ export class TaskBoard {
           onToolControl: (interrupt) => {
             if (this.active?.task.id === id) this.active.interruptTool = interrupt;
           },
+          onSteerControl: (steer) => {
+            if (this.active?.task.id === id) this.active.steer = steer;
+          },
           artifactDirectory: `artifacts/${id}`,
           onProgress: (event) => {
             this.record(task, event);
@@ -270,12 +282,34 @@ export class TaskBoard {
     return this.submit(task.text, { retryOf: id, sessionId: task.sessionId, modelSelection: task.modelSelection }).task;
   }
 
+  steer(id: string, text: string): boolean {
+    const active = this.active;
+    if (!active?.steer || active.task.id !== id || active.task.source !== "web" ||
+        active.task.status !== "running") return false;
+    const { task, steer } = active;
+    const previous = task.steering;
+    if ((previous?.length ?? 0) >= 20) return false;
+    const message = { text, delivered: false };
+    task.steering = [...(previous ?? []), message];
+    try {
+      this.record(task, { type: "steering_updated" });
+    } catch (error) {
+      task.steering = previous;
+      throw error;
+    }
+    steer(text, () => {
+      message.delivered = true;
+      this.record(task, { type: "steering_updated" });
+    });
+    return true;
+  }
+
   interruptTool(id: string, callId: string): boolean {
     if (this.active?.task.id !== id || this.active.task.status !== "running") return false;
     return this.active.interruptTool?.(callId) ?? false;
   }
 
-  cancel(id: string): boolean {
+  cancel(id: string, queuedOnly = false): boolean {
     const queued = this.queue.findIndex(({ task }) => task.id === id);
     if (queued !== -1) {
       const pending = this.queue[queued];
@@ -284,7 +318,7 @@ export class TaskBoard {
       pending.resolve(pending.task);
       return true;
     }
-    if (this.active?.task.id !== id || this.active.task.status !== "running") return false;
+    if (queuedOnly || this.active?.task.id !== id || this.active.task.status !== "running") return false;
     this.transition(this.active.task, "cancelling");
     this.active.controller.abort();
     return true;

@@ -2,7 +2,15 @@
 
 每次修改或开发代码后需更新本文件，勾选已完成项。
 
-当前开发分支：`phase-26-pi-codemode`
+当前开发分支：`phase-28-console-messaging`
+
+## 第 28 期：控制台追加消息与文件预览
+
+- [x] 接入 Pi Steer，明确显示同会话 Follow-up 队列
+- [x] 支持代码高亮及 MP3、M4A 音频预览
+- [x] 修复 Pi 1.5.0 工具 schema 导入，恢复控制台启动和类型检查
+- [x] ego-browser 验证追加指令送达、排队消息独立回复、代码高亮、MP3/M4A 播放与全屏预览
+- [x] WebRTC DataChannel 验证追加接口和两种音频的 MIME 与内容；122 项测试、类型检查与构建通过，已同步教程
 
 ## 第 26 期：Pi 1.5.0 与 Code Mode
 

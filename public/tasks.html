@@ -1954,6 +1954,18 @@
         scroll-behavior: auto !important;
       }
     }
+    .preview-audio { width: min(100%, 36rem); margin: auto; }
+    #followUpBtn { flex-shrink: 0; white-space: nowrap; }
+    .hljs-keyword, .hljs-selector-tag, .hljs-literal { color: #8b36a6; }
+    .hljs-string, .hljs-regexp, .hljs-attribute { color: #216b42; }
+    .hljs-number, .hljs-built_in, .hljs-variable { color: #a34a09; }
+    .hljs-title, .hljs-section, .hljs-tag { color: #2859a8; }
+    .hljs-comment, .hljs-meta { color: #64748b; }
+    [data-theme="dark"] :is(.hljs-keyword, .hljs-selector-tag, .hljs-literal) { color: #dda0f5; }
+    [data-theme="dark"] :is(.hljs-string, .hljs-regexp, .hljs-attribute) { color: #96d4a5; }
+    [data-theme="dark"] :is(.hljs-number, .hljs-built_in, .hljs-variable) { color: #f5b982; }
+    [data-theme="dark"] :is(.hljs-title, .hljs-section, .hljs-tag) { color: #9cc0ff; }
+    [data-theme="dark"] :is(.hljs-comment, .hljs-meta) { color: #a5adc0; }
   </style>
 </head>
 <body>
@@ -2161,6 +2173,7 @@
                   <button class="icon-btn plain" type="button" id="interruptBtn" hidden aria-label="取消当前任务" title="取消当前任务">
                     <svg class="icon"><use href="#i-square"></use></svg>
                   </button>
+                  <button class="chip" type="button" id="followUpBtn" title="Follow-up（Alt+Enter）" hidden>排队发送</button>
                   <button class="send-btn" type="submit" id="sendBtn" aria-label="提交任务" title="提交任务">
                     <svg class="icon"><use href="#i-arrow-up"></use></svg>
                   </button>
@@ -2310,11 +2323,12 @@
                       <pre class="preview-body" id="artifactBody">从左侧选择一件制品，预览内容或下载文件。</pre>
                       <div class="preview-rendered msg-text" id="artifactRendered" hidden></div>
                       <img class="preview-image" id="artifactImage" alt="制品图片预览" hidden>
+                      <audio class="preview-audio" id="artifactAudio" aria-label="音频预览" controls preload="metadata" hidden></audio>
                       <iframe class="preview-frame" id="artifactFrame" title="HTML 制品渲染预览" sandbox="allow-same-origin" hidden></iframe>
                     </div>
                     <div class="note-strip" id="artifactNote" hidden>
                       <svg class="icon"><use href="#i-info"></use></svg>
-                      <span>渲染预览在沙盒中静态展示，不执行制品脚本、不请求外部资源；文本源码 ≤ 1 MB、HTML 渲染 ≤ 2 MB、图片 ≤ 15 MB。</span>
+                      <span>渲染预览在沙盒中静态展示，不执行制品脚本、不请求外部资源；文本源码 ≤ 1 MB、HTML 渲染 ≤ 2 MB、图片和 MP3、M4A 音频 ≤ 15 MB。</span>
                     </div>
                   </div>
                 </div>
@@ -2359,11 +2373,12 @@
                       <pre class="preview-body" id="fileBody">可选择文本、Markdown、HTML、SVG 与常见图片格式预览。</pre>
                       <div class="preview-rendered msg-text" id="fileRendered" hidden></div>
                       <img class="preview-image" id="fileImage" alt="文件图片预览" hidden>
+                      <audio class="preview-audio" id="fileAudio" aria-label="音频预览" controls preload="metadata" hidden></audio>
                       <iframe class="preview-frame" id="fileFrame" title="HTML 文件渲染预览" sandbox="allow-same-origin" hidden></iframe>
                     </div>
                     <div class="note-strip">
                       <svg class="icon"><use href="#i-info"></use></svg>
-                      <span>文件按会话与消息汇总，保存在各自制品目录 <code>artifacts/&lt;任务 ID&gt;/</code>；文本源码 ≤ 1 MB、HTML 渲染 ≤ 2 MB、图片 ≤ 15 MB，外部图片/字体与脚本不会加载。</span>
+                      <span>文件按会话与消息汇总，保存在各自制品目录 <code>artifacts/&lt;任务 ID&gt;/</code>；文本源码 ≤ 1 MB、HTML 渲染 ≤ 2 MB、图片和 MP3、M4A 音频 ≤ 15 MB，外部图片/字体与脚本不会加载。</span>
                     </div>
                   </div>
                 </div>
@@ -2453,6 +2468,7 @@
             <div class="viewer-image-wrap" id="viewerImageWrap" hidden>
               <img class="viewer-image" id="viewerImage" alt="图片预览">
             </div>
+            <audio class="preview-audio" id="viewerAudio" aria-label="音频预览" controls preload="metadata" hidden></audio>
             <iframe class="viewer-frame" id="viewerFrame" title="HTML 渲染预览" sandbox="allow-same-origin" hidden></iframe>
             <button class="viewer-nav viewer-prev" type="button" id="viewerPrevBtn" aria-label="上一件">
               <svg class="icon"><use href="#i-chevron-left"></use></svg>
@@ -2533,6 +2549,7 @@
     </div>
   </div>
   <script src="/vendor/marked.js" defer></script>
+  <script src="/vendor/highlight.js" defer></script>
   <script src="/vendor/purify.js" defer></script>
   <script src="/tasks.js" defer></script>
 </body>

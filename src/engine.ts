@@ -28,6 +28,8 @@ import { IDENTITY_PROMPT_LINES } from "./prompt/identity.js";
 import { loadStandardFileSkills } from "./skills/file-skills.js";
 import { createSkillRegistry, type SkillRegistry } from "./skills/registry.js";
 
+export type Steer = (text: string, onDelivered: () => void) => void;
+
 export interface ChatInput {
   chatId: string;
   /** 共享上下文键；不传时按 STUPID_SHARED_CONTEXT 决定，默认所有渠道共用一个会话 */
@@ -37,6 +39,7 @@ export interface ChatInput {
   onProgress?: (event: ChatProgress) => void;
   artifactDirectory?: string;
   onToolControl?: (interrupt: ((callId: string) => boolean) | undefined) => void;
+  onSteerControl?: (steer: Steer | undefined) => void;
   modelSelection?: ModelSelection;
   strict?: boolean;
   ephemeral?: boolean;
@@ -633,6 +636,7 @@ async function chatWithPi(input: ChatInput, sessionKey: string): Promise<string 
     const model = modelRegistry.find(...splitModelRef(ref));
     const leaf = session.sessionManager.getLeafId();
     let toolStarted = false;
+    let steeringDelivered = false;
     const unsubscribe = session.subscribe((event) => {
       if (event.type === "tool_execution_start") toolStarted = true;
     });
@@ -646,13 +650,13 @@ async function chatWithPi(input: ChatInput, sessionKey: string): Promise<string 
         (config ? config.models[ref].thinkingLevel ?? "off" : defaultThinkingLevel());
       session.setThinkingLevel(thinkingLevel);
       signal?.throwIfAborted();
-      return await promptModel(input, chatSession);
+      return await promptModel(input, chatSession, () => { steeringDelivered = true; });
     } catch (error) {
       signal?.throwIfAborted();
       lastError = error;
       failures.push(ref);
       const next = chain[failures.length];
-      if (!next || toolStarted || !canFallback(error)) break;
+      if (!next || toolStarted || steeringDelivered || !canFallback(error)) break;
       if (leaf === null) session.sessionManager.resetLeaf();
       else session.sessionManager.branch(leaf);
       session.refreshContext();
@@ -676,7 +680,7 @@ function canFallback(error: unknown): boolean {
   return /^(?:HTTP\s+)?(?:401|402|403|408|429|5\d\d)\b|\bHTTP\s+(?:401|402|403|408|429|5\d\d)\b|no api key|unauthorized|insufficient_quota|quota exceeded|rate.?limit|too many requests|overloaded|connection error|fetch failed|network error|ECONNREFUSED|ECONNRESET|ENOTFOUND|ETIMEDOUT|timed? out/i.test(message);
 }
 
-async function promptModel(input: ChatInput, chatSession: ChatSession): Promise<string> {
+async function promptModel(input: ChatInput, chatSession: ChatSession, onSteeringDelivered: () => void): Promise<string> {
   const { chatId, text, signal, onProgress, artifactDirectory } = input;
   input.onToolControl?.((callId) => chatSession.toolControl.interrupt(callId));
   let replyBuffer = "";
@@ -687,8 +691,31 @@ async function promptModel(input: ChatInput, chatSession: ChatSession): Promise<
     void chatSession.session.abort().catch((error) => console.error("[error] abort failed:", error));
   };
 
+  const { agent } = chatSession.session;
+  const steering = new Map<object, { text: string; onDelivered: () => void }>();
+  const steer: Steer = (text, onDelivered) => {
+    const message = { role: "user" as const, content: [{ type: "text" as const, text }], timestamp: Date.now() };
+    steering.set(message, { text, onDelivered });
+    agent.steer(message);
+  };
+
   const unsubscribe = chatSession.session.subscribe((event) => {
-    if (event.type === "agent_start" && signal?.aborted) abort();
+    if (event.type === "agent_start") {
+      if (signal?.aborted) abort();
+      else input.onSteerControl?.(steer);
+    }
+    if (event.type === "agent_end") input.onSteerControl?.(undefined);
+    if (event.type === "message_start" && event.message.role === "user") {
+      const injected = steering.get(event.message);
+      if (injected) {
+        steering.delete(event.message);
+        replyBuffer = "";
+        receivedDelta = false;
+        onSteeringDelivered();
+        injected.onDelivered();
+        safeAppend({ ts: new Date().toISOString(), chatId, role: "user", type: "message", text: injected.text });
+      }
+    }
     if (event.type === "message_end" && event.message.role === "assistant") {
       assistantError = event.message.errorMessage ?? "";
     }
@@ -787,6 +814,8 @@ async function promptModel(input: ChatInput, chatSession: ChatSession): Promise<
   } finally {
     signal?.removeEventListener("abort", abort);
     input.onToolControl?.(undefined);
+    input.onSteerControl?.(undefined);
+    if (steering.size) agent.clearSteeringQueue();
     unsubscribe();
   }
 

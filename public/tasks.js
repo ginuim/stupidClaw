@@ -9,6 +9,7 @@
  *   GET  /api/tasks                任务列表
  *   POST /api/tasks                提交任务（可带 sessionId）
  *   GET  /api/tasks/:id            任务详情（含事件与 files）
+ *   POST /api/tasks/:id/steer      追加指令到正在运行的回合
  *   POST /api/tasks/:id/cancel     取消
  *   POST /api/tasks/:id/retry      重试
  *   GET  /api/tasks/:id/file?path=&preview=1  制品预览 / 下载
@@ -25,11 +26,12 @@ const BRAND_KEY = "stupidTaskBrand";
 const THEME_KEY = "stupidTaskTheme";
 const TEXT_PREVIEW_MAX = 1024 * 1024;
 const HTML_PREVIEW_MAX = 2 * 1024 * 1024;
-const IMAGE_PREVIEW_MAX = 15 * 1024 * 1024;
+const MEDIA_PREVIEW_MAX = 15 * 1024 * 1024;
 const IMAGE_EXT = /\.(png|jpe?g|gif|webp|avif|bmp|ico)$/i;
 const HTML_EXT = /\.html?$/i;
 const MARKDOWN_EXT = /\.(md|markdown)$/i;
 const SVG_EXT = /\.svg$/i;
+const AUDIO_EXT = /\.(mp3|m4a)$/i;
 const SOURCE_EXT = /\.(txt|log|csv|tsv|json|jsonl|xml|yaml|yml|css|js|mjs|ts|tsx|py|sh|toml|ini|md|markdown|html?|svg)$/i;
 
 const STATUS = {
@@ -214,10 +216,6 @@ function fileExt(path) {
   const index = name.lastIndexOf(".");
   if (index <= 0) return "file";
   return name.slice(index + 1, index + 5).toUpperCase();
-}
-
-function isTextPreviewable(file) {
-  return Boolean(file) && file.size <= PREVIEW_MAX && PREVIEW_EXT.test(file.path);
 }
 
 /* ------------------------------ 提示 ------------------------------ */
@@ -446,8 +444,16 @@ function apiSubmit(text, sessionId) {
   }).then((response) => response.json());
 }
 
-function apiCancel(id) {
-  return request("/api/tasks/" + encodeURIComponent(id) + "/cancel", { method: "POST" });
+function apiSteer(id, text) {
+  return request("/api/tasks/" + encodeURIComponent(id) + "/steer", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ text })
+  });
+}
+
+function apiCancel(id, queuedOnly) {
+  return request("/api/tasks/" + encodeURIComponent(id) + "/cancel" + (queuedOnly ? "?queued=1" : ""), { method: "POST" });
 }
 
 function apiRetry(id) {
@@ -681,7 +687,9 @@ function currentSession() {
  */
 function messageView(message) {
   const detail = state.details.get(message.taskId);
-  if (detail) return Object.assign({ detailLoaded: true }, detail);
+  if (detail && detail.status === message.status) {
+    return { ...detail, detailLoaded: true, steering: message.steering };
+  }
   return {
     id: message.taskId,
     text: message.text,
@@ -691,6 +699,7 @@ function messageView(message) {
     result: message.result || "",
     error: message.error || "",
     plan: message.plan || "",
+    steering: message.steering,
     toolCount: message.toolCount || 0,
     tools: Array.isArray(message.tools) ? message.tools : [],
     detailLoaded: false
@@ -975,15 +984,6 @@ function previewMode(kind, file) {
   return state.previewModes[kind] === "source" ? "source" : "rendered";
 }
 
-function previewNeed(file, mode) {
-  if (!file) return "none";
-  if (IMAGE_EXT.test(file.path)) return "image";
-  if (SVG_EXT.test(file.path)) return mode === "rendered" ? "image" : "text";
-  if (HTML_EXT.test(file.path)) return mode === "rendered" ? "html" : "text";
-  if (MARKDOWN_EXT.test(file.path)) return "text";
-  return SOURCE_EXT.test(file.path) ? "text" : "none";
-}
-
 function fileCacheKey(taskId, path) {
   return taskId + ":" + path;
 }
@@ -1006,7 +1006,7 @@ function previewData(kind, file, need) {
   if (!file) return { record: null, data: null };
   const record = state.fileCache.get(fileCacheKey(file.taskId, file.path)) || null;
   const data = record
-    ? need === "image"
+    ? (need === "image" || need === "audio")
       ? record.url
       : need === "html"
         ? record.html
@@ -1015,6 +1015,13 @@ function previewData(kind, file, need) {
           : null
     : null;
   return { record, data };
+}
+
+function previewSizeError(file, need) {
+  const limit = { image: MEDIA_PREVIEW_MAX, audio: MEDIA_PREVIEW_MAX, html: HTML_PREVIEW_MAX }[need] ?? TEXT_PREVIEW_MAX;
+  return file.size > limit
+    ? "文件较大（" + formatSize(file.size) + "），超过 " + formatSize(limit) + " 预览上限，请下载后查看。"
+    : "";
 }
 
 async function loadPreviewData(kind, file, need) {
@@ -1030,20 +1037,14 @@ async function loadPreviewData(kind, file, need) {
   if (record.pending.has(need)) return;
   record.pending.add(need);
   try {
-    const limit = need === "image" ? IMAGE_PREVIEW_MAX : need === "html" ? HTML_PREVIEW_MAX : TEXT_PREVIEW_MAX;
-    if (file.size > limit) {
-      throw new Error(
-        (need === "image" ? "图片较大" : need === "html" ? "HTML 较大" : "文件较大") +
-        "（" + formatSize(file.size) + "），超过 " +
-        (need === "image" ? "15 MB" : need === "html" ? "2 MB" : "1 MB") + " 预览上限，请下载后查看。"
-      );
-    }
+    const sizeError = previewSizeError(file, need);
+    if (sizeError) throw new Error(sizeError);
     record.error = "";
     if (!record.blob) {
       const response = await request("/api/tasks/" + encodeURIComponent(taskId) + "/file?path=" + encodeURIComponent(file.path));
       record.blob = await response.blob();
     }
-    if (need === "image" && !record.url) record.url = URL.createObjectURL(record.blob);
+    if ((need === "image" || need === "audio") && !record.url) record.url = URL.createObjectURL(record.blob);
     if ((need === "text" || need === "html") && record.text == null) record.text = await record.blob.text();
     if (need === "html" && !record.html) record.html = await buildHtmlPreview(record.text, file);
   } catch (error) {
@@ -1109,7 +1110,7 @@ async function buildHtmlPreview(htmlText, file) {
     }
     if (/^(data:|blob:|#)/i.test(raw)) return;
     const resolved = resolveArtifactPath(baseDir, raw);
-    if (!resolved || !known.has(resolved) || (sizes.get(resolved) || 0) > IMAGE_PREVIEW_MAX || (sizes.get(resolved) || 0) > budget) {
+    if (!resolved || !known.has(resolved) || (sizes.get(resolved) || 0) > MEDIA_PREVIEW_MAX || (sizes.get(resolved) || 0) > budget) {
       missing += 1;
       node.removeAttribute(attribute);
       return;
@@ -1579,6 +1580,16 @@ function appendTurn(fragment, task, viewState) {
     fragment.appendChild(group);
   }
 
+  for (const message of task.steering || []) {
+    const bubble = make("div", "msg msg-user no-anim");
+    const head = make("div", "msg-head");
+    head.appendChild(make("span", "who", "我 · 追加指令"));
+    head.appendChild(make("span", "spacer"));
+    head.appendChild(make("span", null, message.delivered ? "已送达" : running ? "等待送达" : "未送达"));
+    bubble.append(head, make("div", "msg-text", message.text));
+    fragment.appendChild(bubble);
+  }
+
   if (task.result) {
     const resultBubble = make("div", "msg");
     if (!animate) resultBubble.classList.add("no-anim");
@@ -1615,6 +1626,10 @@ function appendTurn(fragment, task, viewState) {
     if (task.status === "queued") {
       chip.appendChild(iconEl("clock"));
       chip.appendChild(make("span", null, "已排队，等待主机执行"));
+      const cancel = make("button", "chip", "取消排队");
+      cancel.type = "button";
+      cancel.addEventListener("click", () => { void cancelTask(task.id, true); });
+      chip.appendChild(cancel);
     } else if (task.status === "cancelling") {
       const icon = iconEl("loader");
       icon.classList.add("spinning");
@@ -1677,7 +1692,7 @@ function resolveMarkdownImage(file, raw) {
     : raw.startsWith(prefix) ? raw.slice(prefix.length) : null;
   const path = resolveArtifactPath(rooted === null ? fileFolder(file.path) : "./", rooted === null ? raw : rooted);
   return state.artifactFiles.find((item) => item.taskId === file.taskId && item.path === path &&
-    (IMAGE_EXT.test(item.path) || SVG_EXT.test(item.path)) && item.size <= IMAGE_PREVIEW_MAX) || null;
+    (IMAGE_EXT.test(item.path) || SVG_EXT.test(item.path)) && item.size <= MEDIA_PREVIEW_MAX) || null;
 }
 
 function hydrateMarkdownImage(image, file) {
@@ -1695,20 +1710,32 @@ function hydrateMarkdownImage(image, file) {
   }).catch(fallback);
 }
 
+function highlightCode(code, language) {
+  if (!language || !window.hljs?.getLanguage(language)) return;
+  code.innerHTML = window.hljs.highlight(code.textContent, { language, ignoreIllegals: true }).value;
+}
+
 function renderMarkdown(text, file) {
   const escape = (value) => String(value || "").replace(/[&<>"']/g, (char) =>
     ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[char]);
   const renderer = new marked.Renderer();
   renderer.image = ({ href, text }) =>
     '<img data-markdown-src="' + escape(href) + '" alt="' + escape(text) + '">';
+  renderer.code = ({ text, lang }) => {
+    const language = (lang || "").trim().split(/\s+/, 1)[0].toLowerCase();
+    return '<pre><code data-code-language="' + escape(language) + '">' + escape(text) + '</code></pre>\n';
+  };
   const html = marked.parse(String(text == null ? "" : text), { renderer, gfm: true, breaks: true, async: false });
   const fragment = DOMPurify.sanitize(html, {
     RETURN_DOM_FRAGMENT: true,
     ALLOWED_TAGS: ["p", "br", "hr", "h1", "h2", "h3", "h4", "h5", "h6",
       "blockquote", "pre", "code", "strong", "em", "del", "ul", "ol", "li",
       "table", "thead", "tbody", "tr", "th", "td", "a", "img", "input"],
-    ALLOWED_ATTR: ["href", "title", "alt", "data-markdown-src", "start", "align", "type", "checked", "disabled"],
+    ALLOWED_ATTR: ["href", "title", "alt", "data-markdown-src", "data-code-language", "start", "align", "type", "checked", "disabled"],
     ALLOW_DATA_ATTR: false
+  });
+  fragment.querySelectorAll("pre > code[data-code-language]").forEach((code) => {
+    highlightCode(code, code.dataset.codeLanguage);
   });
   fragment.querySelectorAll("a").forEach((link) => {
     const href = link.getAttribute("href") || "";
@@ -1895,6 +1922,7 @@ function previewRefs(kind, surface) {
       body: $("viewerBody"),
       rendered: $("viewerRendered"),
       image: $("viewerImage"),
+      audio: $("viewerAudio"),
       frame: $("viewerFrame"),
       modes: $("viewerModes")
     };
@@ -1903,6 +1931,7 @@ function previewRefs(kind, surface) {
   return {
     body: $(isArtifact ? "artifactBody" : "fileBody"),
     rendered: $(isArtifact ? "artifactRendered" : "fileRendered"),
+    audio: $(isArtifact ? "artifactAudio" : "fileAudio"),
     image: $(isArtifact ? "artifactImage" : "fileImage"),
     frame: $(isArtifact ? "artifactFrame" : "fileFrame"),
     modes: $(isArtifact ? "artifactModes" : "fileModes")
@@ -1911,9 +1940,14 @@ function previewRefs(kind, surface) {
 
 function showPreviewStage(kind, which, surface) {
   const refs = previewRefs(kind, surface || "main");
-  ["body", "rendered", "image", "frame"].forEach((name) => {
+  ["body", "rendered", "image", "frame", "audio"].forEach((name) => {
     refs[name].hidden = name !== which;
   });
+  if (which !== "audio" && refs.audio.hasAttribute("src")) {
+    refs.audio.pause();
+    refs.audio.removeAttribute("src");
+    refs.audio.load();
+  }
   if (surface === "viewer") {
     $("viewerImageWrap").hidden = which !== "image";
   }
@@ -1946,15 +1980,9 @@ function previewMessage(kind, message, surface) {
 
 function previewPending(kind, file, need, surface) {
   const refs = previewRefs(kind, surface || "main");
-  const limit = need === "image" ? IMAGE_PREVIEW_MAX : need === "html" ? HTML_PREVIEW_MAX : TEXT_PREVIEW_MAX;
-  if (file.size > limit) {
-    previewMessage(
-      kind,
-      (need === "image" ? "图片较大" : need === "html" ? "HTML 较大" : "文件较大") +
-      "（" + formatSize(file.size) + "），超过 " +
-      (need === "image" ? "15 MB" : need === "html" ? "2 MB" : "1 MB") + " 预览上限，请下载后查看。",
-      surface
-    );
+  const sizeError = previewSizeError(file, need);
+  if (sizeError) {
+    previewMessage(kind, sizeError, surface);
     return true;
   }
   const { record, data } = previewData(kind, file, need);
@@ -1972,7 +2000,12 @@ function previewPending(kind, file, need, surface) {
 function renderSourcePreview(kind, file, surface) {
   if (previewPending(kind, file, "text", surface)) return;
   const { data } = previewData(kind, file, "text");
-  previewMessage(kind, data || "（空文件）", surface);
+  const code = make("code", null, data || "（空文件）");
+  const extension = file.path.split(".").pop().toLowerCase();
+  const aliases = { mjs: "javascript", tsx: "typescript", jsonl: "json", svg: "xml" };
+  if (data) highlightCode(code, aliases[extension] || extension);
+  previewRefs(kind, surface).body.replaceChildren(code);
+  showPreviewStage(kind, "body", surface);
 }
 
 function renderMarkdownPreview(kind, file, surface) {
@@ -2010,8 +2043,20 @@ function renderImagePreview(kind, file, surface) {
   showPreviewStage(kind, "image", surface);
 }
 
+function renderAudioPreview(kind, file, surface) {
+  if (previewPending(kind, file, "audio", surface)) return;
+  const { data } = previewData(kind, file, "audio");
+  const { audio } = previewRefs(kind, surface);
+  if (audio.getAttribute("src") !== data) audio.src = data;
+  showPreviewStage(kind, "audio", surface);
+}
+
 function renderPreviewSurface(kind, file, surface) {
   const mode = previewMode(kind, file);
+  if (AUDIO_EXT.test(file.path)) {
+    renderAudioPreview(kind, file, surface);
+    return;
+  }
   if (IMAGE_EXT.test(file.path)) {
     renderImagePreview(kind, file, surface);
     return;
@@ -2131,6 +2176,7 @@ function openViewer(kind) {
 function closeViewer() {
   if (!state.viewerOpen) return;
   state.viewerOpen = false;
+  showPreviewStage(state.viewerKind, "body", "viewer");
   $("viewerOverlay").hidden = true;
   $("viewerImageWrap").classList.remove("is-actual");
   state.viewerImageActual = false;
@@ -2507,6 +2553,13 @@ function renderStatusbar() {
   $("statusBrand").textContent = BRANDS[state.brand].name + " · 远程任务台";
 }
 
+function runningWebMessage() {
+  const session = currentSession();
+  return session?.source === "web" ? session.messages.find((message) => message.status === "running") : null;
+}
+
+let submittingPrompt = false;
+
 function renderComposerState() {
   const task = state.task;
   const active = Boolean(task) && (task.status === "queued" || task.status === "running");
@@ -2514,10 +2567,16 @@ function renderComposerState() {
   document.querySelectorAll('[data-action="cancel"]').forEach((node) => { node.hidden = !active; });
   document.querySelectorAll('[data-action="retry"]').forEach((node) => { node.hidden = !retryable; });
   $("interruptBtn").hidden = !active;
-  $("sendBtn").disabled = !$("promptInput").value.trim();
-  $("composerHint").textContent = active
-    ? "当前消息仍在执行 · 继续发送会进入队列"
-    : "Enter 发送 · 同会话内保留上下文";
+  const running = runningWebMessage();
+  const ready = !submittingPrompt && Boolean($("promptInput").value.trim());
+  $("sendBtn").disabled = !ready;
+  $("sendBtn").title = running ? "追加指令（Steer）" : "提交任务";
+  $("sendBtn").setAttribute("aria-label", $("sendBtn").title);
+  $("followUpBtn").hidden = !running;
+  $("followUpBtn").disabled = !ready;
+  $("composerHint").textContent = running
+    ? "发送键追加到当前回合 · Alt+Enter 排队执行"
+    : "Enter 发送 · Shift+Enter 换行";
 }
 
 /* ------------------------------ 视图切换 ------------------------------ */
@@ -2537,6 +2596,8 @@ function syncTabState() {
 function setTab(tab, options) {
   const opts = options || {};
   state.tab = TABS[tab] ? tab : "screen";
+  if (state.tab !== "artifacts") $("artifactAudio").pause();
+  if (state.tab !== "files") $("fileAudio").pause();
   syncTabState();
   if (!opts.fromPane && state.layout === "compact" && state.pane !== "chat") state.pane = state.tab;
   syncPaneUI();
@@ -2550,6 +2611,10 @@ function setTab(tab, options) {
 
 function setPane(pane) {
   state.pane = PANES.includes(pane) ? pane : "chat";
+  if (state.layout === "compact" && state.pane === "chat") {
+    $("artifactAudio").pause();
+    $("fileAudio").pause();
+  }
   if (state.pane !== "chat") setTab(state.pane, { fromPane: true });
   syncPaneUI();
   $("boardView").dataset.pane = state.layout === "compact" ? state.pane : "chat";
@@ -2751,34 +2816,46 @@ function toggleTheme() {
   applyTheme(state.theme === "dark" ? "light" : "dark");
 }
 
-async function submitPrompt() {
+async function submitPrompt({ followUp = false } = {}) {
   const input = $("promptInput");
   const text = input.value.trim();
   if (!text) {
     input.focus();
     return;
   }
-  if (!state.token) return;
-  $("sendBtn").disabled = true;
+  if (!state.token || submittingPrompt) return;
+  const sessionId = state.sessionId;
+  const token = state.token;
+  const running = runningWebMessage();
+  const steer = !followUp && running;
+  const draft = input.value;
+  submittingPrompt = true;
+  renderComposerState();
   try {
-    const result = await apiSubmit(text, state.sessionId);
-    input.value = "";
+    const result = steer ? await apiSteer(steer.taskId, text) : await apiSubmit(text, sessionId);
+    if (state.token !== token || state.sessionId !== sessionId) return;
+    if (input.value === draft) input.value = "";
     autoGrow();
-    showToast("任务已提交");
-    announce("任务已提交");
-    if (result && result.id) {
+    const message = steer ? "追加指令已进入当前回合" : running ? "下一条消息已排队" : "任务已提交";
+    showToast(message);
+    announce(message);
+    if (result && result.id && !running) {
       state.selectedId = result.id;
       if (!state.sessionId && result.sessionId) state.sessionId = result.sessionId;
       state.task = null;
       updateTaskUrl();
-      await refresh();
     }
+    await refresh();
     if (state.layout === "compact") setPane("chat");
     input.focus();
   } catch (error) {
     if (error.status === 401) disconnect("访问密钥无效，请重新连接。");
-    else showToast(error.message, "error");
+    else {
+      showToast(error.message, "error");
+      if (error.status === 409) await refresh();
+    }
   } finally {
+    submittingPrompt = false;
     renderComposerState();
   }
 }
@@ -2786,8 +2863,12 @@ async function submitPrompt() {
 async function cancelCurrent() {
   const task = state.task;
   if (!task || !(task.status === "queued" || task.status === "running")) return;
+  await cancelTask(task.id);
+}
+
+async function cancelTask(id, queuedOnly = false) {
   try {
-    await apiCancel(task.id);
+    await apiCancel(id, queuedOnly);
     showToast("已发送取消请求");
     announce("已发送取消请求");
     await refresh();
@@ -2843,7 +2924,7 @@ function handlePromptKeydown(event) {
   if (event.isComposing) return;
   if (event.key === "Enter" && !event.shiftKey) {
     event.preventDefault();
-    void submitPrompt();
+    void submitPrompt({ followUp: event.altKey });
   }
 }
 
@@ -3093,6 +3174,16 @@ function bindEvents() {
   }, { passive: true });
   document.addEventListener("fullscreenchange", syncViewerFullscreen);
 
+  const audioPlayers = ["artifactAudio", "fileAudio", "viewerAudio"].map($);
+  audioPlayers.forEach((audio) => {
+    audio.addEventListener("play", () => {
+      audioPlayers.forEach((other) => { if (other !== audio) other.pause(); });
+    });
+    audio.addEventListener("error", () => {
+      if (!audio.hidden && audio.hasAttribute("src")) showToast("音频无法播放，请检查文件或下载后播放。", "error");
+    });
+  });
+  $("followUpBtn").addEventListener("click", () => { void submitPrompt({ followUp: true }); });
   $("composerModel").addEventListener("change", renderThinkingOptions);
   $("composerForm").addEventListener("submit", (event) => {
     event.preventDefault();

@@ -1,6 +1,6 @@
 import fs from "node:fs/promises";
 import path from "node:path";
-import { Type } from "@earendil-works/pi-schema";
+import { Type } from "typebox";
 import { resolveSafePath } from "../../memory/workspace-path.js";
 import type { SkillDefinition } from "../contracts.js";
 

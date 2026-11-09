@@ -11,11 +11,11 @@ export async function startRemoteRelay(options: { token: string; port: number; h
   const clients = new Map<string, WebSocket>();
   const server = createServer(async (req, res) => {
     const pathname = new URL(req.url ?? "/", "http://localhost").pathname;
-    const assets: Record<string, string> = { "/": "tasks.html", "/tasks": "tasks.html", "/tasks.js": "tasks.js", "/remote.js": "remote.js", "/vendor/marked.js": "vendor/marked.js", "/vendor/purify.js": "vendor/purify.js" };
+    const assets: Record<string, string> = { "/": "tasks.html", "/tasks": "tasks.html", "/tasks.js": "tasks.js", "/remote.js": "remote.js", "/vendor/marked.js": "vendor/marked.js", "/vendor/purify.js": "vendor/purify.js", "/vendor/highlight.js": "vendor/highlight.js" };
     res.setHeader("Cache-Control", "no-store");
     res.setHeader("X-Content-Type-Options", "nosniff");
     res.setHeader("Referrer-Policy", "no-referrer");
-    res.setHeader("Content-Security-Policy", "default-src 'none'; script-src 'self'; style-src 'unsafe-inline' blob:; img-src 'self' blob: data:; frame-src 'self' blob:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'");
+    res.setHeader("Content-Security-Policy", "default-src 'none'; script-src 'self'; style-src 'unsafe-inline' blob:; img-src 'self' blob: data:; media-src blob:; frame-src 'self' blob:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'");
     if (req.method !== "GET" || !assets[pathname]) { res.writeHead(404).end(); return; }
     try {
       let body = await fs.readFile(new URL("../../public/" + assets[pathname], import.meta.url), "utf8");

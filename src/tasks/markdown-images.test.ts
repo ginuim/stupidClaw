@@ -9,7 +9,7 @@ test("Markdown 图片任务路径解析，拒绝越界与外部协议", async ()
   const asset = { taskId: "task-a", path: "output/chart.png", size: 100 };
   const context = vm.createContext({
     state: { artifactFiles: [asset, { ...asset, taskId: "task-b" }] },
-    IMAGE_EXT: /\.png$/i, SVG_EXT: /\.svg$/i, IMAGE_PREVIEW_MAX: 1000,
+    IMAGE_EXT: /\.png$/i, SVG_EXT: /\.svg$/i, MEDIA_PREVIEW_MAX: 1000,
     URL, fileFolder: (path: string) => path.includes("/") ? path.slice(0, path.lastIndexOf("/") + 1) : "./",
     make: (tag: string, _: unknown, text: string) => ({ tag, text, style: {}, replaceWith() {} }),
     document: { createTextNode: (text: string) => ({ text }) },

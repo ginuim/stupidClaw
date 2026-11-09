@@ -5,7 +5,7 @@ import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { chat, getModelCatalog, type ChatProgress } from "./engine.js";
+import { chat, getModelCatalog, type ChatProgress, type Steer } from "./engine.js";
 import { parseModelConfig } from "./model-config.js";
 
 test("模型配置拒绝未知回退项和无效思考等级", () => {
@@ -36,12 +36,19 @@ test("模型回退沿用会话，下一轮恢复首选，也可手动切换模�
     reasoning_effort?: string;
   }[] = [];
   let rejectPrimary = true;
+  let steer: Steer | undefined;
+  let delivered = 0;
   const mock = createServer(async (req, res) => {
     const chunks = [];
     for await (const chunk of req) chunks.push(chunk);
     const body = JSON.parse(Buffer.concat(chunks).toString()) as typeof calls[number];
     calls.push(body);
     const userMessage = JSON.stringify(body.messages.filter((msg) => msg.role === "user").at(-1));
+    if (userMessage.includes("Original steering request")) {
+      assert.ok(steer);
+      steer("Adjust the active task", () => { delivered += 1; });
+      steer("Adjust the active task", () => { delivered += 1; });
+    }
     const runTool = body.model === "primary" && userMessage.includes("Run the test tool");
     const runCode = userMessage.includes("Run the Code Mode test") && body.messages.at(-1)?.role === "user";
     if (body.model === "primary" && (rejectPrimary || (runTool && body.messages.at(-1)?.role === "tool"))) {
@@ -116,6 +123,13 @@ test("模型回退沿用会话，下一轮恢复首选，也可手动切换模�
     ["bash", "codemode"]
   );
   assert.match(JSON.stringify(calls.at(-1)?.messages.at(-1)), /Script completed[\s\S]*codemode-test/);
+
+  const beforeSteering = calls.length;
+  await chat({ ...turn, text: "Original steering request", onSteerControl: (control) => { steer = control; } });
+  assert.equal(steer, undefined);
+  assert.equal(delivered, 2);
+  assert.match(JSON.stringify(calls[beforeSteering + 1].messages.at(-1)), /Adjust the active task/);
+  assert.equal(JSON.stringify(calls.at(-1)?.messages).match(/Adjust the active task/g)?.length, 2);
 
   const abort = new AbortController();
   abort.abort();
