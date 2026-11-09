@@ -1,17 +1,41 @@
 import { createServer } from "node:http";
-import { timingSafeEqual, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import { serveConsoleAsset, setConsoleHeaders } from "./console-assets.js";
 import { WebSocket, WebSocketServer } from "ws";
+import { createRelayAuth, sameSecret } from "./relay-auth.js";
+import { readRelayUsers, mutateRelayUsers } from "./relay-users.js";
 
-// A single-owner signaling service. Never forwards task commands or results.
-export async function startRemoteRelay(options: { token: string; port: number; host?: string; iceServers?: unknown[] }) {
-  if (options.token.length < 16 || /\s/.test(options.token)) throw new Error("信令密钥至少需要 16 个非空白字符。");
-  const secret = Buffer.from(options.token);
-  let host: WebSocket | undefined;
-  const clients = new Map<string, WebSocket>();
+// Each configured token owns an isolated signaling room; task data stays on hosts.
+export async function startRemoteRelay(options: { token?: string; instances?: Record<string, string>; username?: string; password?: string; usersFile?: string; port: number; host?: string; iceServers?: unknown[] }) {
+  let users = options.usersFile ? await readRelayUsers(options.usersFile) : undefined;
+  const entries = Object.entries(users?.instances ?? options.instances ?? { default: options.token ?? "" });
+  if ((!entries.length && !users?.instances) || entries.length > 100 || entries.some(([name, token]) => !name || typeof token !== "string" || token.length < 16 || /\s/.test(token)) || new Set(entries.map(([, token]) => token)).size !== entries.length) throw new Error("实例密钥必须唯一，且至少包含 16 个非空白字符（最多 100 个实例）。");
+  const rooms = entries.map(([name, token]) => ({ name, token, host: undefined as WebSocket | undefined, clients: new Map<string, WebSocket>() }));
+  if (users && (!users.admin || !users.instances)) users = await mutateRelayUsers(options.usersFile!, (data) => {
+    data.admin ||= Object.keys(data.users)[0]; data.instances ||= Object.fromEntries(entries);
+  });
+  if (users) {
+    const names = new Set(rooms.map((room) => room.name));
+    if (Object.values(users.users).some((user) => user.instances.some((name) => !names.has(name)))) throw new Error("用户 JSON 引用了未配置的实例名称。");
+  }
+  const auth = createRelayAuth(options.username || "", options.password || "", users, options.usersFile, (instances) => {
+    for (const room of [...rooms]) if (instances[room.name] !== room.token) {
+      room.host?.close(4004, "Instance key changed");
+      for (const client of room.clients.values()) client.close(4004, "Instance key changed");
+      rooms.splice(rooms.indexOf(room), 1);
+    }
+    for (const [name, token] of Object.entries(instances)) if (!rooms.some((room) => room.name === name)) rooms.push({ name, token, host: undefined, clients: new Map() });
+  });
   const server = createServer(async (req, res) => {
     const pathname = new URL(req.url ?? "/", "http://localhost").pathname;
     setConsoleHeaders(res);
+    const authenticated = auth.session(req);
+    if (await auth.handle(req, res, pathname)) return;
+    if (pathname === "/login" && authenticated) { res.writeHead(302, { Location: "/tasks" }).end(); return; }
+    if (!["/login", "/relay-login.js"].includes(pathname) && !authenticated) {
+      res.writeHead(302, { Location: "/login" }).end(); return;
+    }
+    if (["/admin", "/relay-admin.js"].includes(pathname) && !auth.isAdmin(authenticated)) { res.writeHead(403).end(); return; }
     try {
       if (req.method === "GET" && await serveConsoleAsset(res, pathname, true)) return;
       res.writeHead(404).end();
@@ -20,10 +44,12 @@ export async function startRemoteRelay(options: { token: string; port: number; h
   const wss = new WebSocketServer({ noServer: true, maxPayload: 128 * 1024 });
   server.on("upgrade", (req, socket, head) => {
     if (req.url !== "/signal" || (req.headers.origin && !["http://" + req.headers.host, "https://" + req.headers.host].includes(req.headers.origin))) return socket.destroy();
-    if (wss.clients.size >= 16) return socket.destroy();
-    wss.handleUpgrade(req, socket, head, (ws) => wss.emit("connection", ws));
+    if (wss.clients.size >= 600) return socket.destroy();
+    wss.handleUpgrade(req, socket, head, (ws) => wss.emit("connection", ws, req));
   });
-  wss.on("connection", (ws) => {
+  wss.on("connection", (ws, req) => {
+    let room: typeof rooms[number] | undefined;
+    const login = auth.session(req);
     let role = "", id = "";
     let alive = true;
     const deadline = setTimeout(() => ws.close(4001, "Unauthorized"), 5000);
@@ -34,29 +60,34 @@ export async function startRemoteRelay(options: { token: string; port: number; h
       try {
         const msg = JSON.parse(raw.toString());
         if (!role) {
-          const candidate = Buffer.from(typeof msg.token === "string" ? msg.token : "");
-          if (candidate.length !== secret.length || !timingSafeEqual(candidate, secret) || !["host", "client"].includes(msg.role)) return ws.close(4001, "Unauthorized");
-          if (msg.role === "host" && host) return ws.close(4009, "Host already connected");
-          if (msg.role === "client" && (!host || clients.size >= 4)) return ws.close(4004, "Host offline or busy");
+          room = rooms.find((candidate) => sameSecret(typeof msg.token === "string" ? msg.token : "", candidate.token));
+          if (!room || !["host", "client"].includes(msg.role)) return ws.close(4001, "Unauthorized");
+          if (msg.role === "client" && (!login || login.expires <= Date.now())) return ws.close(4003, "Login required");
+          if (msg.role === "client" && login?.instances && !login.instances.includes(room.name)) return ws.close(4001, "Unauthorized");
+          if (msg.role === "host" && room.host) return ws.close(4009, "Host already connected");
+          if (msg.role === "client" && (!room.host || room.clients.size >= 4)) return ws.close(4004, "Host offline or busy");
           clearTimeout(deadline);
           role = msg.role;
-          if (role === "host") host = ws;
-          else { id = randomUUID(); clients.set(id, ws); }
-          send(ws, { type: "ready", id, iceServers: options.iceServers ?? [] });
+          if (role === "host") room.host = ws;
+          else { id = randomUUID(); room.clients.set(id, ws); login!.sockets.add(ws); }
+          send(ws, { type: "ready", id, instance: room.name, iceServers: options.iceServers ?? [] });
           return;
         }
-        if (role === "client" && msg.type === "offer" && typeof msg.sdp === "string") send(host, { type: "offer", id, sdp: msg.sdp });
-        if (role === "host" && msg.type === "answer" && typeof msg.id === "string" && typeof msg.sdp === "string") send(clients.get(msg.id), { type: "answer", sdp: msg.sdp });
+        if (!room) return;
+        if (role === "client" && msg.type === "offer" && typeof msg.sdp === "string") send(room.host, { type: "offer", id, sdp: msg.sdp });
+        if (role === "host" && msg.type === "answer" && typeof msg.id === "string" && typeof msg.sdp === "string") send(room.clients.get(msg.id), { type: "answer", sdp: msg.sdp });
       } catch { ws.close(4000, "Invalid signal"); }
     });
     ws.on("error", () => ws.terminate());
     ws.on("close", () => {
       clearTimeout(deadline); clearInterval(heartbeat);
-      if (role === "host" && host === ws) { host = undefined; for (const client of clients.values()) client.close(4004, "Host offline"); }
-      if (role === "client") { clients.delete(id); send(host, { type: "leave", id }); }
+      if (!room) return;
+      login?.sockets.delete(ws);
+      if (role === "host" && room.host === ws) { room.host = undefined; for (const client of room.clients.values()) client.close(4004, "Host offline"); }
+      if (role === "client") { room.clients.delete(id); send(room.host, { type: "leave", id }); }
     });
   });
-  server.on("close", () => { for (const ws of wss.clients) ws.terminate(); wss.close(); });
+  server.on("close", () => { auth.close(); for (const ws of wss.clients) ws.terminate(); wss.close(); });
   await new Promise<void>((resolve, reject) => { server.once("error", reject); server.listen(options.port, options.host ?? "127.0.0.1", resolve); });
   return server;
 }

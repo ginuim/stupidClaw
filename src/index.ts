@@ -168,11 +168,19 @@ function toTextOutput(result: unknown): string {
 }
 
 async function main(): Promise<void> {
+  if (args[0] === "relay-user") {
+    const { runRelayUserCommand } = await import("./tasks/relay-users.js");
+    await runRelayUserCommand(args.slice(1));
+    return;
+  }
   if (args[0] === "relay") {
     const { startRemoteRelay } = await import("./tasks/remote-relay.js");
     const port = Number(process.env.STUPID_RELAY_PORT || "8790");
     if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error("信令端口无效");
     await startRemoteRelay({ token: process.env.STUPID_TASK_TOKEN || "", port,
+      instances: process.env.STUPID_RELAY_INSTANCES ? JSON.parse(process.env.STUPID_RELAY_INSTANCES) : undefined,
+      usersFile: process.env.STUPID_RELAY_USERS_FILE,
+      username: process.env.STUPID_RELAY_USERNAME || "", password: process.env.STUPID_RELAY_PASSWORD || "",
       host: process.env.STUPID_RELAY_HOST || "127.0.0.1",
       iceServers: JSON.parse(process.env.STUPID_ICE_SERVERS || "[]") });
     console.log(`[relay] 信令服务已监听 ${port}`);

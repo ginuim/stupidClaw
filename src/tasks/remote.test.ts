@@ -40,7 +40,7 @@ test("公网信令鉴权、页面与真实 DataChannel 任务闭环", { timeout:
     else process.env.STUPID_MODELS_FILE = previousModelsFile;
   });
   const local = await startTaskServer(board, { host: "127.0.0.1", port: 0, token });
-  const relay = await startRemoteRelay({ port: 0, token });
+  const relay = await startRemoteRelay({ port: 0, token, username: "owner", password: "relay-password-for-tests" });
   const port = (relay.address() as any).port;
   const signalUrl = `ws://127.0.0.1:${port}/signal`;
   const pc = new RTCPeerConnection({ iceServers: [] });
@@ -52,8 +52,10 @@ test("公网信令鉴权、页面与真实 DataChannel 任务闭环", { timeout:
     await Promise.all([new Promise<void>((r) => local.close(() => r())), new Promise<void>((r) => relay.close(() => r()))]);
     await fs.rm(directory, { recursive: true, force: true });
   });
-  const page = await fetch(`http://127.0.0.1:${port}/tasks`).then((r) => r.text());
-  const highlight = await fetch(`http://127.0.0.1:${port}/vendor/highlight.js`);
+  const login = await fetch(`http://127.0.0.1:${port}/auth/login`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ username: "owner", password: "relay-password-for-tests" }) });
+  const cookie = login.headers.get("set-cookie")!.split(";")[0];
+  const page = await fetch(`http://127.0.0.1:${port}/tasks`, { headers: { Cookie: cookie } }).then((r) => r.text());
+  const highlight = await fetch(`http://127.0.0.1:${port}/vendor/highlight.js`, { headers: { Cookie: cookie } });
   assert.equal(highlight.status, 200);
   await highlight.arrayBuffer();
   assert.ok(page.includes('<script src="/remote.js"></script>'));
@@ -66,7 +68,7 @@ test("公网信令鉴权、页面与真实 DataChannel 任务闭环", { timeout:
   // Wait until the host registration is acknowledged, without relying on a fixed delay.
   let ws: WebSocket | undefined;
   for (let attempt = 0; attempt < 30; attempt++) {
-    const candidate = new WebSocket(signalUrl); sockets.push(candidate);
+    const candidate = new WebSocket(signalUrl, { headers: { Cookie: cookie } }); sockets.push(candidate);
     await once(candidate, "open");
     const reply = Promise.race([once(candidate, "message").then(([raw]) => JSON.parse(raw.toString())), once(candidate, "close").then(() => null)]);
     candidate.send(JSON.stringify({ role: "client", token }));

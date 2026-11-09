@@ -38,7 +38,7 @@ pnpm --version
 在新电脑终端执行：
 
 ```bash
-git clone -b phase-24-mobile-header https://github.com/ginuim/veloce.git
+git clone https://github.com/ginuim/veloce.git
 cd veloce
 pnpm install --frozen-lockfile
 ```
@@ -46,12 +46,12 @@ pnpm install --frozen-lockfile
 仓库是私有的，GitHub 可能要求完成认证。也可以使用已配置好密钥的 SSH 地址：
 
 ```bash
-git clone -b phase-24-mobile-header git@github.com:ginuim/veloce.git
+git clone git@github.com:ginuim/veloce.git
 cd veloce
 pnpm install --frozen-lockfile
 ```
 
-本指南使用已推送的 `phase-24-mobile-header` 分支，包含多用户管理、远程连接和手机界面更新。克隆时请指定该分支，不要假设默认 `main` 已包含这些更新。
+本指南以 `main` 分支为准，包含多用户管理、远程连接和手机界面更新。
 
 ## 四、配置新电脑
 

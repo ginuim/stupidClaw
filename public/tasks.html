@@ -2077,6 +2077,14 @@
     .msg-text { line-height: 1.85; overflow-wrap: anywhere; }
     .latest-row { flex: 0 0 auto; display: flex; justify-content: center; padding: 4px; }
     html[data-layout="compact"] .task-list-panel { flex: 0 0 auto; max-height: 25dvh; }
+
+    .topbar-actions, .login-top-actions { flex-shrink: 0; }
+    .account-actions { display:flex; align-items:center; gap:2px; flex-shrink:0; }
+    .account-actions .icon-btn { flex:0 0 32px; width:32px; height:32px; padding:6px; }
+    .chat-head-right { min-width:0; overflow:hidden; }
+    .conn-label { min-width:0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+    #newSessionInlineBtn { flex-shrink:0; white-space:nowrap; }
+    @media(max-width:600px) { .topbar { gap:4px; } .topbar-actions { gap:0; } .topbar-actions>.icon-btn { width:30px; padding:5px; } #newSessionInlineBtn span { display:none; } .session-switcher, .task-switcher { min-width:0; } }
   </style>
 </head>
 <body>
@@ -2195,17 +2203,6 @@
           </div>
 
           <div class="topbar-actions">
-            <div class="view-switch" role="group" aria-label="预览设备尺寸">
-              <button class="view-btn" type="button" data-sim-btn="desktop" aria-pressed="true" title="桌面预览">
-                <svg class="icon icon-sm"><use href="#i-monitor"></use></svg><span>桌面</span>
-              </button>
-              <button class="view-btn" type="button" data-sim-btn="pad" aria-pressed="false" title="Pad 预览">
-                <svg class="icon icon-sm"><use href="#i-tablet"></use></svg><span>Pad</span>
-              </button>
-              <button class="view-btn" type="button" data-sim-btn="mobile" aria-pressed="false" title="手机预览">
-                <svg class="icon icon-sm"><use href="#i-smartphone"></use></svg><span>手机</span>
-              </button>
-            </div>
             <button class="icon-btn plain sys-btn" id="sysBtn" type="button" aria-haspopup="dialog" aria-expanded="false" aria-controls="sysPopover" aria-label="查看本机资源占用" title="本机资源占用">
               <svg class="icon"><use href="#i-activity"></use></svg>
             </button>

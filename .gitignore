@@ -11,3 +11,7 @@ stupidclaw
 /public/vendor/anydoc_wasm.js
 /public/vendor/anydoc_wasm_bg.wasm
 /public/vendor/anydoc-LICENSE
+# Local relay account data
+relay-users.json
+relay-users.json.lock
+relay-users.json.*.tmp
