@@ -36,7 +36,7 @@ function contextOverflowMessage(original: string): Error {
  * 1. 上下文超限 → 提示新开会话或按关键词检索历史，而不是裸 400；
  * 2. 缺少 API Key → 按 STUPID_MODEL 指向的 provider 给出可操作提示。
  */
-export function normalizeModelError(error: unknown): Error {
+export function normalizeModelError(error: unknown, configuredModel = process.env.STUPID_MODEL ?? ""): Error {
   const rawMessage = error instanceof Error ? error.message : String(error);
   if (CONTEXT_LIMIT_PATTERN.test(rawMessage)) {
     return contextOverflowMessage(rawMessage);
@@ -48,7 +48,6 @@ export function normalizeModelError(error: unknown): Error {
   }
 
   const missingProvider = keyMatch[1];
-  const configuredModel = process.env.STUPID_MODEL ?? "";
   const configuredProvider = configuredModel.includes(":") ? configuredModel.split(":")[0] : "";
 
   if (configuredProvider && configuredProvider !== missingProvider) {

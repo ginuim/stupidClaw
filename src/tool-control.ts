@@ -1,5 +1,5 @@
 import { createBashToolDefinition, createLocalBashOperations, type ToolDefinition } from "@earendil-works/pi-coding-agent";
-import type { TSchema } from "@earendil-works/pi-ai";
+import type { TSchema } from "@earendil-works/pi-schema";
 
 /** Cancels one invocation, without aborting the agent loop or a later invocation. */
 export class ToolControl {

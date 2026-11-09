@@ -9,7 +9,8 @@
     "dist",
     "public",
     "builtin-skills",
-    ".env.example"
+    ".env.example",
+    "models.example.json"
   ],
   "scripts": {
     "dev": "tsx src/index.ts",
@@ -30,8 +31,9 @@
     "typescript": "^5.9.2"
   },
   "dependencies": {
-    "@earendil-works/pi-ai": "1.4.0",
-    "@earendil-works/pi-coding-agent": "1.4.0",
+    "@earendil-works/pi-ai": "1.5.0",
+    "@earendil-works/pi-coding-agent": "1.5.0",
+    "@earendil-works/pi-schema": "1.5.0",
     "@inquirer/prompts": "^8.3.0",
     "dompurify": "3.4.17",
     "dotenv": "^17.3.1",

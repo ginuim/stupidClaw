@@ -21,6 +21,16 @@ test("公网信令鉴权、页面与真实 DataChannel 任务闭环", { timeout:
     signal?.throwIfAborted();
     return { replyText: "远程完成" };
   });
+  const modelsFile = path.join(directory, "models.json");
+  await fs.writeFile(modelsFile, JSON.stringify({
+    defaultModel: "ollama:rpc-test", models: { "ollama:rpc-test": {} }
+  }));
+  const previousModelsFile = process.env.STUPID_MODELS_FILE;
+  process.env.STUPID_MODELS_FILE = modelsFile;
+  t.after(() => {
+    if (previousModelsFile === undefined) delete process.env.STUPID_MODELS_FILE;
+    else process.env.STUPID_MODELS_FILE = previousModelsFile;
+  });
   const local = await startTaskServer(board, { host: "127.0.0.1", port: 0, token });
   const relay = await startRemoteRelay({ port: 0, token });
   const port = (relay.address() as any).port;
@@ -76,11 +86,21 @@ test("公网信令鉴权、页面与真实 DataChannel 任务闭环", { timeout:
     throw new Error("RPC timeout");
   }
   assert.equal((await request("/api/tasks", "GET", undefined, "Bearer wrong")).status, 401);
-  const submitted = await request("/api/tasks", "POST", JSON.stringify({ text: "远程指令" }));
+  assert.equal((await request("/api/tasks/models", "GET", undefined, "Bearer wrong")).status, 401);
+  const models = await request("/api/tasks/models");
+  assert.equal(models.status, 200);
+  assert.equal(JSON.parse(models.body).defaultModel, "ollama:rpc-test");
+  assert.equal((await request("/api/tasks", "POST", JSON.stringify({
+    text: "远程指令", model: "ollama:rpc-test", thinkingLevel: "high"
+  }))).status, 400);
+  const submitted = await request("/api/tasks", "POST", JSON.stringify({
+    text: "远程指令", model: "ollama:rpc-test", thinkingLevel: "off"
+  }));
   assert.equal(submitted.status, 201);
   const id = JSON.parse(submitted.body).id;
   const result = await request(`/api/tasks/${id}`);
   assert.equal(JSON.parse(result.body).result, "远程完成");
+  assert.deepEqual(JSON.parse(result.body).modelSelection, { model: "ollama:rpc-test", thinkingLevel: "off" });
   assert.ok(events.some((e) => e.type === "changed"));
   const blocked = JSON.parse((await request("/api/tasks", "POST", JSON.stringify({ text: "等待取消" }))).body).id;
   assert.equal((await request(`/api/tasks/${blocked}/cancel`, "POST")).status, 200);

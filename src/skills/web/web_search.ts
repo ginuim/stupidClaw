@@ -1,4 +1,4 @@
-import { Type } from "@earendil-works/pi-ai";
+import { Type } from "@earendil-works/pi-schema";
 import type { SkillDefinition } from "../contracts.js";
 
 interface BraveSearchResult {

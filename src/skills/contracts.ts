@@ -1,5 +1,5 @@
 import type { ToolDefinition } from "@earendil-works/pi-coding-agent";
-import type { TSchema } from "@earendil-works/pi-ai";
+import type { TSchema } from "@earendil-works/pi-schema";
 
 export type SkillExposure = "always" | "on_demand";
 

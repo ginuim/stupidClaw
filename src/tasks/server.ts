@@ -4,6 +4,8 @@ import { createServer, type IncomingMessage, type ServerResponse } from "node:ht
 import path from "node:path";
 import { pipeline } from "node:stream/promises";
 import { WebSocket, WebSocketServer } from "ws";
+import { getModelCatalog } from "../engine.js";
+import { isThinkingLevel, type ModelSelection } from "../model-config.js";
 import { listArtifacts, openArtifact } from "./artifacts.js";
 import { createSystemStats } from "./system-stats.js";
 import type { TaskBoard } from "./task-board.js";
@@ -54,7 +56,7 @@ function json(res: ServerResponse, status: number, data: unknown): void {
   res.end(JSON.stringify(data));
 }
 
-async function readTaskText(req: IncomingMessage): Promise<{ text: string; sessionId?: string }> {
+async function readTaskText(req: IncomingMessage): Promise<{ text: string; sessionId?: string; modelSelection?: ModelSelection }> {
   if (!req.headers["content-type"]?.startsWith("application/json")) {
     throw new RequestError(415, "需要 JSON 格式。");
   }
@@ -83,7 +85,28 @@ async function readTaskText(req: IncomingMessage): Promise<{ text: string; sessi
   if (sessionId !== undefined && typeof sessionId !== "string") {
     throw new RequestError(400, "会话格式无效。");
   }
-  return { text: text.trim(), sessionId: sessionId || undefined };
+  const { model, thinkingLevel } = body as { model?: unknown; thinkingLevel?: unknown };
+  if (model === undefined && thinkingLevel === undefined) {
+    return { text: text.trim(), sessionId: sessionId || undefined };
+  }
+  if (typeof model !== "string" || (thinkingLevel !== undefined && !isThinkingLevel(thinkingLevel))) {
+    throw new RequestError(400, "模型或思考等级无效。");
+  }
+  const { models } = await readModelCatalog();
+  const selected = models.find((entry) => entry.ref === model);
+  if (!selected || (thinkingLevel !== undefined && !selected.levels.includes(thinkingLevel))) {
+    throw new RequestError(400, "所选模型不可用，或不支持该思考等级。");
+  }
+  return { text: text.trim(), sessionId: sessionId || undefined, modelSelection: { model, thinkingLevel } };
+}
+
+async function readModelCatalog() {
+  try {
+    return await getModelCatalog();
+  } catch (error) {
+    // Return actionable model configuration errors without breaking task history access.
+    throw new RequestError(503, error instanceof Error ? error.message : "无法读取模型配置。");
+  }
 }
 
 export async function startTaskServer(board: TaskBoard, options: {
@@ -123,6 +146,7 @@ export async function startTaskServer(board: TaskBoard, options: {
     if (pathname === "/api/system") {
       if (req.method === "GET") return json(res, 200, await systemStats.snapshot());
     }
+    if (pathname === "/api/tasks/models" && req.method === "GET") return json(res, 200, await readModelCatalog());
     if (pathname === "/api/sessions") {
       if (req.method === "GET") return json(res, 200, board.listSessions());
       if (req.method === "POST") return json(res, 201, board.createSession());
@@ -130,8 +154,8 @@ export async function startTaskServer(board: TaskBoard, options: {
     if (pathname === "/api/tasks") {
       if (req.method === "GET") return json(res, 200, board.list());
       if (req.method === "POST") {
-        const { text, sessionId } = await readTaskText(req);
-        const { task } = board.submit(text, { sessionId });
+        const { text, sessionId, modelSelection } = await readTaskText(req);
+        const { task } = board.submit(text, { sessionId, modelSelection });
         return json(res, 201, { id: task.id, sessionId: task.sessionId });
       }
     }

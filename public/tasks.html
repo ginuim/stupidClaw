@@ -1055,6 +1055,18 @@
       box-shadow: 0 2px 6px -1px color-mix(in srgb, var(--accent) 45%, transparent);
     }
     .send-btn:disabled { opacity: 0.5; box-shadow: none; }
+    .composer-models { display: flex; gap: 6px; margin: 6px 0 0; }
+    .composer-models select {
+      min-width: 0;
+      max-width: 65%;
+      padding: 4px 7px;
+      border: 1px solid var(--border);
+      border-radius: 7px;
+      background: var(--bg-elevated);
+      font-size: 12px;
+      text-overflow: ellipsis;
+    }
+    html[data-layout="compact"] .composer-models select { min-height: 34px; }
     .composer-hint { margin: 6px 3px 0; font: 9.5px var(--font-mono); color: var(--text-3); display: flex; gap: 8px; flex-wrap: wrap; }
 
     @keyframes blink { 0%, 100% { opacity: 1; } 50% { opacity: 0.35; } }
@@ -2152,6 +2164,10 @@
                   <button class="send-btn" type="submit" id="sendBtn" aria-label="提交任务" title="提交任务">
                     <svg class="icon"><use href="#i-arrow-up"></use></svg>
                   </button>
+                </div>
+                <div class="composer-models" id="composerModels" hidden>
+                  <select id="composerModel" aria-label="下一条消息的模型" title="下一条消息的模型"></select>
+                  <select id="composerThinking" aria-label="下一条消息的思考等级" title="下一条消息的思考等级"></select>
                 </div>
                 <div class="composer-hint">
                   <span id="composerHint">Enter 发送 · Shift+Enter 换行</span>

@@ -24,6 +24,7 @@ interface Task {
   events: TaskEvent[];
   result?: string;
   error?: string;
+  modelSelection?: ChatInput["modelSelection"];
   retryOf?: string;
 }
 
@@ -214,6 +215,7 @@ export class TaskBoard {
   submit(text: string, options: {
     im?: Pick<ChatInput, "chatId" | "text" | "onProgress">;
     sessionId?: string;
+    modelSelection?: ChatInput["modelSelection"];
     retryOf?: string;
   } = {}) {
     if (this.queue.length >= 50) throw new Error("任务队列已满，请稍后再提交。");
@@ -223,7 +225,7 @@ export class TaskBoard {
       : (options.sessionId && this.isWebSession(options.sessionId) ? options.sessionId : sharedWebSessionId());
     const task: Task = {
       id, source: options.im ? "im" : "web", sessionId, text, status: "queued",
-      createdAt: new Date().toISOString(), events: [], retryOf: options.retryOf
+      createdAt: new Date().toISOString(), events: [], retryOf: options.retryOf, modelSelection: options.modelSelection
     };
     this.tasks.set(id, task);
     this.sessions.set(sessionId, this.sessionFor(task));
@@ -241,6 +243,7 @@ export class TaskBoard {
           // 同一会话必须复用同一个 chatId，否则每轮都会新建模型会话、丢失上下文
           chatId: sessionId === sharedWebSessionId() ? SHARED_WEB_CHAT_ID : sessionId,
           text, ...options.im, strict: true,
+          modelSelection: task.modelSelection,
           signal: controller.signal,
           onToolControl: (interrupt) => {
             if (this.active?.task.id === id) this.active.interruptTool = interrupt;
@@ -264,7 +267,7 @@ export class TaskBoard {
       // IM 任务的会话 chatId 是 IM 连接的真实会话 id，任务台无法重放，保持原有隔离行为
       return this.submit(task.text, { retryOf: id }).task;
     }
-    return this.submit(task.text, { retryOf: id, sessionId: task.sessionId }).task;
+    return this.submit(task.text, { retryOf: id, sessionId: task.sessionId, modelSelection: task.modelSelection }).task;
   }
 
   interruptTool(id: string, callId: string): boolean {

@@ -1,4 +1,6 @@
 import fs from "node:fs";
+import { clampThinkingLevel, getSupportedThinkingLevels } from "@earendil-works/pi-ai";
+import { isThinkingLevel, readModelConfig, splitModelRef, type ModelConfig, type ModelSelection } from "./model-config.js";
 import { ToolControl, createTimedBashTool } from "./tool-control.js";
 import {
   createReadToolDefinition,
@@ -7,6 +9,7 @@ import {
   ModelRuntime,
   getAgentDir,
   createAgentSession,
+  createCodemodeExtension,
   DefaultResourceLoader,
   formatSkillsForPrompt,
   ModelRegistry,
@@ -34,12 +37,14 @@ export interface ChatInput {
   onProgress?: (event: ChatProgress) => void;
   artifactDirectory?: string;
   onToolControl?: (interrupt: ((callId: string) => boolean) | undefined) => void;
+  modelSelection?: ModelSelection;
   strict?: boolean;
   ephemeral?: boolean;
 }
 
 export type ChatProgress =
   | { type: "plan"; text: string }
+  | { type: "model_fallback"; from: string; to: string }
   | {
       type: "tool_started";
       tool: string;
@@ -93,6 +98,7 @@ export interface ChatOutput {
 }
 
 interface ChatSession {
+  modelRegistry: ModelRegistry;
   toolControl: ToolControl;
   session: AgentSession;
   skillRegistry: SkillRegistry;
@@ -293,7 +299,7 @@ function pickModel(modelRegistry: ModelRegistry) {
   );
 }
 
-async function createModelRegistry() {
+async function createModelRegistry(config = readModelConfig()) {
   const modelRuntime = await ModelRuntime.create();
   // 某些 provider 的环境变量名与内部 provider 名不完全一一对应，这里显式映射。
   if (process.env.OPENROUTER_API_KEY) {
@@ -309,33 +315,29 @@ async function createModelRegistry() {
   const registry = new ModelRegistry(modelRuntime);
 
   // Ollama（本地模型，OpenAI 兼容，无需 API Key）
-  const ollamaModelId = extractCustomModelId("ollama");
-  if (ollamaModelId) {
+  const ollamaModelIds = configuredModelIds("ollama", config);
+  if (ollamaModelIds.length) {
     const ollamaBaseUrl = (process.env.OLLAMA_BASE_URL ?? "http://localhost:11434/v1").replace(/\/+$/, "");
     registry.registerProvider("ollama", {
       baseUrl: ollamaBaseUrl,
       apiKey: "ollama",
       api: "openai-completions",
-      models: [
-        { id: ollamaModelId, name: ollamaModelId, reasoning: false, input: ["text"], cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, contextWindow: 32768, maxTokens: 4096 },
-      ],
+      models: ollamaModelIds.map((id) => ({ id, name: id, reasoning: false, input: ["text"], cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, contextWindow: 32768, maxTokens: 4096 })),
     });
-    debugLog(`ollama provider registered, baseUrl=${ollamaBaseUrl}, model=${ollamaModelId}`);
+    debugLog(`ollama provider registered, baseUrl=${ollamaBaseUrl}`);
   }
 
   // LM Studio（本地模型，OpenAI 兼容，无需 API Key）
-  const lmstudioModelId = extractCustomModelId("lmstudio");
-  if (lmstudioModelId) {
+  const lmstudioModelIds = configuredModelIds("lmstudio", config);
+  if (lmstudioModelIds.length) {
     const lmstudioBaseUrl = (process.env.LMSTUDIO_BASE_URL ?? "http://localhost:1234/v1").replace(/\/+$/, "");
     registry.registerProvider("lmstudio", {
       baseUrl: lmstudioBaseUrl,
       apiKey: "lm-studio",
       api: "openai-completions",
-      models: [
-        { id: lmstudioModelId, name: lmstudioModelId, reasoning: false, input: ["text"], cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, contextWindow: 32768, maxTokens: 4096 },
-      ],
+      models: lmstudioModelIds.map((id) => ({ id, name: id, reasoning: false, input: ["text"], cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, contextWindow: 32768, maxTokens: 4096 })),
     });
-    debugLog(`lmstudio provider registered, baseUrl=${lmstudioBaseUrl}, model=${lmstudioModelId}`);
+    debugLog(`lmstudio provider registered, baseUrl=${lmstudioBaseUrl}`);
   }
 
   // DeepSeek 官方（OpenAI 兼容）
@@ -404,28 +406,24 @@ async function createModelRegistry() {
 
   // 自定义 OpenAI 兼容接口
   if (process.env.CUSTOM_OPENAI_BASE_URL && process.env.CUSTOM_OPENAI_API_KEY) {
-    const modelId = extractCustomModelId("custom-openai");
+    const modelIds = configuredModelIds("custom-openai", config);
     registry.registerProvider("custom-openai", {
       baseUrl: process.env.CUSTOM_OPENAI_BASE_URL,
       apiKey: process.env.CUSTOM_OPENAI_API_KEY,
       api: "openai-completions",
-      models: modelId
-        ? [{ id: modelId, name: modelId, reasoning: false, input: ["text"], cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, contextWindow: 128000, maxTokens: 8192 }]
-        : [],
+      models: modelIds.map((modelId) => ({ id: modelId, name: modelId, reasoning: false, input: ["text"], cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, contextWindow: 128000, maxTokens: 8192 })),
     });
     debugLog(`custom-openai provider registered, baseUrl=${process.env.CUSTOM_OPENAI_BASE_URL}`);
   }
 
   // 自定义 Anthropic 兼容接口
   if (process.env.CUSTOM_ANTHROPIC_BASE_URL && process.env.CUSTOM_ANTHROPIC_API_KEY) {
-    const modelId = extractCustomModelId("custom-anthropic");
+    const modelIds = configuredModelIds("custom-anthropic", config);
     registry.registerProvider("custom-anthropic", {
       baseUrl: process.env.CUSTOM_ANTHROPIC_BASE_URL,
       apiKey: process.env.CUSTOM_ANTHROPIC_API_KEY,
       api: "anthropic-messages",
-      models: modelId
-        ? [{ id: modelId, name: modelId, reasoning: false, input: ["text"], cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, contextWindow: 200000, maxTokens: 8192 }]
-        : [],
+      models: modelIds.map((modelId) => ({ id: modelId, name: modelId, reasoning: false, input: ["text"], cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, contextWindow: 200000, maxTokens: 8192 })),
     });
     debugLog(`custom-anthropic provider registered, baseUrl=${process.env.CUSTOM_ANTHROPIC_BASE_URL}`);
   }
@@ -433,16 +431,48 @@ async function createModelRegistry() {
   return { registry, modelRuntime };
 }
 
-/** 从 STUPID_MODEL=provider:model_id 中提取指定 provider 的 model_id */
-function extractCustomModelId(providerName: string): string | undefined {
-  const config = process.env.STUPID_MODEL ?? "";
-  if (!config.startsWith(`${providerName}:`)) return undefined;
-  return config.slice(providerName.length + 1) || undefined;
+function configuredModelIds(provider: string, config?: ModelConfig): string[] {
+  const refs = config ? Object.keys(config.models) : [process.env.STUPID_MODEL ?? ""];
+  return refs.filter((ref) => ref.startsWith(`${provider}:`) && ref.length > provider.length + 1)
+    .map((ref) => splitModelRef(ref)[1]);
 }
 
-async function createChatSession(chatId: string): Promise<ChatSession | null> {
-  const { registry: modelRegistry, modelRuntime } = await createModelRegistry();
-  const model = pickModel(modelRegistry);
+function modelRef(model: { provider: string; id: string }): string {
+  return `${model.provider}:${model.id}`;
+}
+
+function defaultThinkingLevel() {
+  const level = process.env.STUPID_THINKING_LEVEL || "off";
+  if (!isThinkingLevel(level)) throw new Error(`Invalid STUPID_THINKING_LEVEL: ${level}`);
+  return level;
+}
+
+export async function getModelCatalog() {
+  const config = readModelConfig();
+  const { registry } = await createModelRegistry(config);
+  const legacyModel = config ? undefined : pickModel(registry);
+  const defaultModel = config?.defaultModel ?? (legacyModel && modelRef(legacyModel));
+  const models = (config ? Object.keys(config.models) : defaultModel ? [defaultModel] : []).flatMap((ref) => {
+    const model = registry.find(...splitModelRef(ref));
+    if (!model || !registry.hasConfiguredAuth(model)) return [];
+    const levels = getSupportedThinkingLevels(model);
+    const requested = config ? config.models[ref].thinkingLevel ?? "off" : defaultThinkingLevel();
+    return [{ ref, name: model.name, levels, thinkingLevel: clampThinkingLevel(model, requested) }];
+  });
+  return { defaultModel, models };
+}
+
+async function createChatSession(chatId: string, selection?: ModelSelection): Promise<ChatSession | null> {
+  const config = readModelConfig();
+  const { registry: modelRegistry, modelRuntime } = await createModelRegistry(config);
+  // Bootstrap on a registered model, even if the preferred provider cannot be used.
+  // The per-turn routing below applies auth checks and tries the configured order.
+  const preferred = selection?.model ?? config?.defaultModel;
+  const refs = preferred ? [preferred, ...(config?.fallback ?? [])] : [];
+  const model = refs.length
+    ? refs.map((ref) => modelRegistry.find(...splitModelRef(ref))).find(Boolean)
+    : pickModel(modelRegistry);
+  if (!model && preferred) throw new Error(`模型不可用：${refs.join(" → ")}，请检查模型 ID 与供应商配置。`);
 
   if (!model) {
     debugLog("createChatSession failed: no model available. Please check your API keys in .env");
@@ -482,10 +512,19 @@ async function createChatSession(chatId: string): Promise<ChatSession | null> {
   const fileSkillNames = fileSkills.map((skill) => skill.name);
   const fileSkillsPrompt = fileSkills.length > 0 ? formatSkillsForPrompt(fileSkills) : "";
 
+  const toolControl = new ToolControl();
+  const codeModeEnabled = process.env.STUPID_CODE_MODE !== "0";
+  const codeMode = createCodemodeExtension({ mode: "on", models: false });
   const loader = new DefaultResourceLoader({
     cwd: workspaceRoot(),
     agentDir: getAgentDir(),
     noExtensions: true,
+    extensionFactories: codeModeEnabled ? [
+      (pi) => codeMode({
+        ...pi,
+        registerTool: (tool) => pi.registerTool(toolControl.wrap(tool))
+      })
+    ] : [],
     noSkills: true,
     noPromptTemplates: true,
     noThemes: true,
@@ -494,12 +533,6 @@ async function createChatSession(chatId: string): Promise<ChatSession | null> {
   });
   await loader.reload();
 
-  const thinkingLevel = process.env.STUPID_THINKING_LEVEL || "off";
-  if (!["off", "minimal", "low", "medium", "high", "xhigh", "max"].includes(thinkingLevel)) {
-    throw new Error(`Invalid STUPID_THINKING_LEVEL: ${thinkingLevel}`);
-  }
-
-  const toolControl = new ToolControl();
   const bash = createTimedBashTool(workspaceRoot());
   const controlledTools = [
     toolControl.wrap(bash),
@@ -515,10 +548,13 @@ async function createChatSession(chatId: string): Promise<ChatSession | null> {
       cwd: workspaceRoot(),
       model,
       sessionManager: SessionManager.inMemory(),
-      tools: ["read", "bash", "edit", "write", ...skillRegistry.all.map((skill) => skill.tool.name)],
+      tools: [
+        ...controlledTools.map((tool) => tool.name),
+        ...(codeModeEnabled ? ["codemode"] : [])
+      ],
       // SDK accepts heterogeneous schemas at runtime; its default schema type is invariant.
       customTools: controlledTools as ToolDefinition[],
-      thinkingLevel: thinkingLevel as "off" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max",
+      thinkingLevel: "off",
       resourceLoader: loader
     }));
   } catch (error) {
@@ -526,10 +562,10 @@ async function createChatSession(chatId: string): Promise<ChatSession | null> {
   }
 
   debugLog(`chat session created with model=${model.provider}/${model.id}`);
-  return { session, skillRegistry, fileSkillNames, identity, toolControl };
+  return { session, modelRegistry, skillRegistry, fileSkillNames, identity, toolControl };
 }
 
-async function getChatSession(sessionKey: string, chatId: string): Promise<ChatSession | null> {
+async function getChatSession(sessionKey: string, chatId: string, selection?: ModelSelection): Promise<ChatSession | null> {
   const existing = chatSessions.get(sessionKey);
   if (existing) {
     existing.identity.chatId = chatId;
@@ -537,7 +573,7 @@ async function getChatSession(sessionKey: string, chatId: string): Promise<ChatS
     return existing;
   }
 
-  const created = await createChatSession(chatId);
+  const created = await createChatSession(chatId, selection);
   if (!created) {
     return null;
   }
@@ -574,14 +610,74 @@ async function buildTurnPrompt(chatId: string, text: string): Promise<string> {
 }
 
 async function chatWithPi(input: ChatInput, sessionKey: string): Promise<string | null> {
-  const { chatId, text, signal, onProgress, artifactDirectory, strict } = input;
-  const chatSession = await getChatSession(sessionKey, chatId);
+  const { chatId, signal, strict, modelSelection } = input;
+  const config = readModelConfig();
+  const preferred = modelSelection?.model ?? config?.defaultModel;
+  if (config && preferred && !Object.hasOwn(config.models, preferred)) {
+    throw new Error(`模型 ${preferred} 不在配置清单中。`);
+  }
+  const chatSession = await getChatSession(sessionKey, chatId, modelSelection);
   signal?.throwIfAborted();
   if (!chatSession) {
-    if (strict) throw new Error("模型不可用，请检查 STUPID_MODEL 与模型配置。");
+    if (strict) throw new Error("模型不可用，请检查模型配置。");
     return null;
   }
+  const { session, modelRegistry } = chatSession;
+  const legacyModel = preferred ? undefined : pickModel(modelRegistry);
+  const first = preferred ?? modelRef(legacyModel ?? session.model!);
+  const chain = [...new Set([first, ...(config?.fallback ?? [])])];
+  const failures: string[] = [];
+  let lastError: unknown;
+  for (const ref of chain) {
+    signal?.throwIfAborted();
+    const model = modelRegistry.find(...splitModelRef(ref));
+    const leaf = session.sessionManager.getLeafId();
+    let toolStarted = false;
+    const unsubscribe = session.subscribe((event) => {
+      if (event.type === "tool_execution_start") toolStarted = true;
+    });
+    try {
+      if (!model) throw new ModelUnavailableError(`模型 ${ref} 未注册，请检查供应商配置。`);
+      if (!modelRegistry.hasConfiguredAuth(model)) {
+        throw new ModelUnavailableError(`缺少 ${model.provider} 的认证配置，请检查 ${PROVIDER_ENV_KEY_MAP[model.provider] ?? "供应商密钥"}。`);
+      }
+      if (!session.model || modelRef(session.model) !== ref) await session.setModel(model);
+      const thinkingLevel = (ref === first ? modelSelection?.thinkingLevel : undefined) ??
+        (config ? config.models[ref].thinkingLevel ?? "off" : defaultThinkingLevel());
+      session.setThinkingLevel(thinkingLevel);
+      signal?.throwIfAborted();
+      return await promptModel(input, chatSession);
+    } catch (error) {
+      signal?.throwIfAborted();
+      lastError = error;
+      failures.push(ref);
+      const next = chain[failures.length];
+      if (!next || toolStarted || !canFallback(error)) break;
+      if (leaf === null) session.sessionManager.resetLeaf();
+      else session.sessionManager.branch(leaf);
+      session.refreshContext();
+      input.onProgress?.({ type: "model_fallback", from: ref, to: next });
+    } finally {
+      unsubscribe();
+    }
+  }
 
+  const modelError = normalizeModelError(lastError, config ? "" : undefined);
+  const message = failures.length > 1 ? `已尝试 ${failures.join(" → ")}。最后一次失败：${modelError.message}` : modelError.message;
+  if (strict) throw failures.length > 1 ? new Error(message, { cause: modelError }) : modelError;
+  return `模型调用失败：${message}`;
+}
+
+class ModelUnavailableError extends Error {}
+
+function canFallback(error: unknown): boolean {
+  if (error instanceof ModelUnavailableError) return true;
+  const message = error instanceof Error ? error.message : String(error);
+  return /^(?:HTTP\s+)?(?:401|402|403|408|429|5\d\d)\b|\bHTTP\s+(?:401|402|403|408|429|5\d\d)\b|no api key|unauthorized|insufficient_quota|quota exceeded|rate.?limit|too many requests|overloaded|connection error|fetch failed|network error|ECONNREFUSED|ECONNRESET|ENOTFOUND|ETIMEDOUT|timed? out/i.test(message);
+}
+
+async function promptModel(input: ChatInput, chatSession: ChatSession): Promise<string> {
+  const { chatId, text, signal, onProgress, artifactDirectory } = input;
   input.onToolControl?.((callId) => chatSession.toolControl.interrupt(callId));
   let replyBuffer = "";
   let receivedDelta = false;
@@ -682,38 +778,22 @@ async function chatWithPi(input: ChatInput, sessionKey: string): Promise<string 
     const prompt = [...instructions, basePrompt].join("\n\n");
     debugPromptLog(chatId, prompt);
     debugToolsLog(chatSession.session, chatSession.skillRegistry, chatSession.fileSkillNames);
-    try {
-      signal?.throwIfAborted();
-      const execution = chatSession.session.prompt(prompt);
-      signal?.addEventListener("abort", abort, { once: true });
-      if (signal?.aborted) abort();
-      await execution;
-      signal?.throwIfAborted();
-    } catch (error) {
-      signal?.throwIfAborted();
-      const modelError = normalizeModelError(error);
-      if (strict) throw modelError;
-      return `模型调用失败：${modelError.message}`;
-    }
+    signal?.throwIfAborted();
+    const execution = chatSession.session.prompt(prompt);
+    signal?.addEventListener("abort", abort, { once: true });
+    if (signal?.aborted) abort();
+    await execution;
+    signal?.throwIfAborted();
   } finally {
     signal?.removeEventListener("abort", abort);
     input.onToolControl?.(undefined);
     unsubscribe();
   }
 
-  if (assistantError) {
-    const modelError = normalizeModelError(new Error(assistantError));
-    if (strict) throw modelError;
-    return `模型调用失败：${modelError.message}`;
-  }
+  if (assistantError) throw new Error(assistantError);
   const directReply = stripThinkTags(replyBuffer);
-  if (directReply) {
-    return directReply;
-  }
-
-  const emptyReply = "模型执行结束，但没有返回结果。";
-  if (strict) throw new Error(emptyReply);
-  return emptyReply;
+  if (directReply) return directReply;
+  throw new Error("模型执行结束，但没有返回结果。");
 }
 
 function extractAssistantText(message: unknown): string {

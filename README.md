@@ -94,3 +94,7 @@ pnpm dev
 
 如果你想使用内置的免梯子网页端 IM，启动后直接点击终端中输出的绿色链接即可！
 
+### 多模型与回退
+
+复制 `models.example.json` 为 `models.json`，在执行主机的 `.env` 中设置 `STUPID_MODELS_FILE=./models.json`，并填写所用供应商的 API Key。JSON 管理默认模型、可切换的模型和有序回退链。控制台在输入框下方提供模型和思考等级选择。详见[第 25 期教程](Veloce-第25期-模型切换与回退.md)。
+

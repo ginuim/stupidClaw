@@ -403,11 +403,46 @@ function apiTask(id) {
   return request("/api/tasks/" + encodeURIComponent(id)).then((response) => response.json());
 }
 
+let modelCatalog;
+const thinkingLabels = {
+  off: "关闭", minimal: "极低", low: "低", medium: "中", high: "高", xhigh: "极高", max: "最大"
+};
+
+function renderThinkingOptions() {
+  const model = modelCatalog?.models.find((item) => item.ref === $("composerModel").value);
+  const select = $("composerThinking");
+  select.replaceChildren(...(model?.levels ?? ["off"])
+    .map((level) => new Option("思考 · " + thinkingLabels[level], level)));
+  select.value = model?.thinkingLevel ?? "off";
+  select.disabled = !model || model.levels.length <= 1;
+}
+
+async function loadModelCatalog(version) {
+  try {
+    const catalog = await request("/api/tasks/models").then((response) => response.json());
+    if (version !== state.enterVersion) return;
+    modelCatalog = catalog;
+    const select = $("composerModel");
+    const options = catalog.models.map((model) => new Option(model.ref, model.ref));
+    if (!catalog.models.some((model) => model.ref === catalog.defaultModel)) {
+      options.unshift(new Option(catalog.defaultModel || "主机默认模型", ""));
+    }
+    select.replaceChildren(...options);
+    select.value = catalog.models.some((model) => model.ref === catalog.defaultModel) ? catalog.defaultModel : "";
+    renderThinkingOptions();
+    $("composerModels").hidden = !catalog.models.length;
+  } catch (error) {
+    if (version === state.enterVersion && error.status === 503) showToast(error.message, "error");
+  }
+}
+
 function apiSubmit(text, sessionId) {
+  const model = modelCatalog && $("composerModel").value;
+  const selection = model ? { model, thinkingLevel: $("composerThinking").value } : {};
   return request("/api/tasks", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(sessionId ? { text, sessionId } : { text })
+    body: JSON.stringify({ text, sessionId: sessionId || undefined, ...selection })
   }).then((response) => response.json());
 }
 
@@ -518,6 +553,7 @@ async function enter(value) {
     updateTaskUrl();
     renderAll();
     connectEvents();
+    void loadModelCatalog(version);
     startTick();
     await refresh({ list: false, detail: Boolean(state.selectedId) });
     focusComposer(false);
@@ -538,6 +574,8 @@ async function enter(value) {
 
 function disconnect(message) {
   state.enterVersion += 1;
+  modelCatalog = undefined;
+  $("composerModels").hidden = true;
   const socket = state.socket;
   state.socket = null;
   if (socket) { try { socket.close(); } catch { /* 已关闭 */ } }
@@ -2188,6 +2226,8 @@ function logEntries(task) {
       entries.push({ key, at: event.at, kind: "status", text: "状态 → " + statusLabel(detail.status) });
     } else if (detail.type === "plan") {
       entries.push({ key, at: event.at, kind: "plan", text: detail.text || "（空计划）" });
+    } else if (detail.type === "model_fallback") {
+      entries.push({ key, at: event.at, kind: "status", text: "模型回退 · " + detail.from + " → " + detail.to });
     } else if (detail.type === "tool_started") {
       const hint = firstLine(truncate(firstLine(detail.args || ""), 72));
       entries.push({
@@ -3053,6 +3093,7 @@ function bindEvents() {
   }, { passive: true });
   document.addEventListener("fullscreenchange", syncViewerFullscreen);
 
+  $("composerModel").addEventListener("change", renderThinkingOptions);
   $("composerForm").addEventListener("submit", (event) => {
     event.preventDefault();
     void submitPrompt();
