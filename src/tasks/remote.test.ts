@@ -16,10 +16,15 @@ test("公网信令鉴权、页面与真实 DataChannel 任务闭环", { timeout:
   const directory = await fs.mkdtemp(path.join(os.tmpdir(), "stupid-remote-"));
   const workspace = path.join(directory, "workspace");
   await fs.mkdir(workspace);
+  const attachmentPrompts: string[] = [];
   const board = new TaskBoard(path.join(directory, "tasks"), workspace, async ({ text, signal, onSteerControl }) => {
     if (text === "等待取消") {
       onSteerControl?.((_text, delivered) => delivered());
       await new Promise((resolve) => signal?.addEventListener("abort", resolve, { once: true }));
+    }
+    if (text.startsWith("请查看附件。")) {
+      attachmentPrompts.push(text);
+      if (attachmentPrompts.length === 1) throw new Error("模拟首次模型调用失败");
     }
     signal?.throwIfAborted();
     return { replyText: "远程完成" };
@@ -77,9 +82,16 @@ test("公网信令鉴权、页面与真实 DataChannel 任务闭环", { timeout:
   await opened;
   const events: any[] = [];
   channel.onMessage.subscribe((raw) => events.push(JSON.parse(raw.toString())));
-  async function request(url: string, method = "GET", body?: string, authorization = `Bearer ${token}`) {
+  async function request(url: string, method = "GET", body?: string, authorization = `Bearer ${token}`, chunked = false) {
     const id = String(Math.random());
-    channel.send(JSON.stringify({ id, url, method, body, authorization }));
+    const send = (message: object) => channel.send(JSON.stringify({ id, ...message }));
+    if (chunked && body) {
+      send({ type: "request_start", authorization });
+      for (let offset = 0; offset < body.length; offset += 12_000) {
+        send({ type: "request_chunk", data: body.slice(offset, offset + 12_000) });
+      }
+      send({ type: "request_end" });
+    } else send({ url, method, body, authorization });
     for (let i = 0; i < 1000; i++) {
       const error = events.find((e) => e.id === id && e.type === "error");
       if (error) throw new Error(error.error);
@@ -109,6 +121,38 @@ test("公网信令鉴权、页面与真实 DataChannel 任务闭环", { timeout:
   assert.equal(JSON.parse(result.body).result, "远程完成");
   assert.deepEqual(JSON.parse(result.body).modelSelection, { model: "ollama:rpc-test", thinkingLevel: "off" });
   assert.ok(events.some((e) => e.type === "changed"));
+  const markdown = "# 转换结果\n\n| 名称 | 数值 |";
+  const original = Buffer.alloc(96 * 1024, 0x52);
+  const image = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aKzUAAAAASUVORK5CYII=", "base64");
+  const payload = JSON.stringify({ text: "", attachments: [
+    { name: "原件.xls", data: original.toString("base64"), markdown },
+    { name: "图.png", data: image.toString("base64") }
+  ] });
+  assert.equal((await request("/api/tasks", "POST", JSON.stringify({ text: "上传", attachments: [
+    { name: "../escape.png", data: image.toString("base64") }
+  ] }))).status, 400);
+  assert.equal((await request("/api/tasks", "POST", JSON.stringify({ text: "上传", attachments: [
+    { name: "missing.pdf", data: original.subarray(0, 100).toString("base64") }
+  ] }))).status, 400);
+  await assert.rejects(request("/api/tasks", "POST", payload, "Bearer wrong", true), /访问密钥无效/);
+  await assert.rejects(fs.readdir(path.join(workspace, "tmp-uploads")), { code: "ENOENT" });
+  const uploaded = await request("/api/tasks", "POST", payload, `Bearer ${token}`, true);
+  assert.equal(uploaded.status, 201);
+  const uploadedId = JSON.parse(uploaded.body).id;
+  const task = JSON.parse((await request(`/api/tasks/${uploadedId}`)).body);
+  assert.equal(task.status, "failed");
+  assert.equal(task.text, "请查看附件。");
+  const [document, picture] = task.attachments;
+  assert.deepEqual(await fs.readFile(path.join(workspace, document.path)), original);
+  assert.equal(await fs.readFile(path.join(workspace, document.markdownPath), "utf8"), markdown);
+  assert.deepEqual(await fs.readFile(path.join(workspace, picture.path)), image);
+  assert.ok(attachmentPrompts[0].includes(document.markdownPath) && attachmentPrompts[0].includes(picture.path));
+  const retryUpload = await request(`/api/tasks/${uploadedId}/retry`, "POST");
+  assert.equal(retryUpload.status, 201);
+  const retriedTask = JSON.parse((await request(`/api/tasks/${JSON.parse(retryUpload.body).id}`)).body);
+  assert.equal(retriedTask.status, "completed");
+  assert.deepEqual(retriedTask.attachments, task.attachments);
+  assert.deepEqual(attachmentPrompts, [attachmentPrompts[0], attachmentPrompts[0]]);
   const blocked = JSON.parse((await request("/api/tasks", "POST", JSON.stringify({ text: "等待取消" }))).body).id;
   const steering = JSON.stringify({ text: "调整远程任务" });
   assert.equal((await request(`/api/tasks/${id}/steer`, "POST", steering)).status, 409);

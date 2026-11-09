@@ -7,3 +7,7 @@ stupidclaw
 .repo_memory/
 
 /models.json
+
+/public/vendor/anydoc_wasm.js
+/public/vendor/anydoc_wasm_bg.wasm
+/public/vendor/anydoc-LICENSE

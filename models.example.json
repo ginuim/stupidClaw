@@ -1,7 +1,7 @@
 {
   "defaultModel": "deepseek:deepseek-flash",
   "models": {
-    "deepseek:deepseek-flash": { "thinkingLevel": "medium" },
+    "deepseek:deepseek-flash": { "thinkingLevel": "high" },
     "ollama:qwen2.5-coder:7b": { "thinkingLevel": "off" }
   },
   "fallback": ["ollama:qwen2.5-coder:7b"]

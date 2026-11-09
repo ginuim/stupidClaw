@@ -1055,18 +1055,112 @@
       box-shadow: 0 2px 6px -1px color-mix(in srgb, var(--accent) 45%, transparent);
     }
     .send-btn:disabled { opacity: 0.5; box-shadow: none; }
-    .composer-models { display: flex; gap: 6px; margin: 6px 0 0; }
-    .composer-models select {
+    .composer-settings {
+      display: flex;
+      align-items: center;
+      gap: 5px;
       min-width: 0;
-      max-width: 65%;
+      max-width: 100%;
+      min-height: 28px;
+      margin-top: 5px;
+      border-radius: 8px;
       padding: 4px 7px;
       border: 1px solid var(--border);
-      border-radius: 7px;
-      background: var(--bg-elevated);
+      background: var(--bg-subtle);
+      color: var(--text-2);
       font-size: 12px;
-      text-overflow: ellipsis;
     }
-    html[data-layout="compact"] .composer-models select { min-height: 34px; }
+    .composer-settings span, .settings-value, .settings-option span, .attachment-chip span {
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .composer-settings .icon, .settings-popover .icon { flex: none; width: 14px; height: 14px; }
+    .settings-popover {
+      position: fixed;
+      inset: auto;
+      margin: 0;
+      padding: 0;
+      border: 0;
+      background: transparent;
+      color: var(--text);
+      overflow: visible;
+    }
+    .settings-popover:popover-open { display: flex; align-items: end; gap: 8px; }
+    .settings-panel {
+      width: 290px;
+      max-width: calc(100vw - 16px);
+      max-height: var(--settings-height, 240px);
+      overflow: auto;
+      padding: 6px;
+      border: 1px solid var(--border);
+      border-radius: 17px;
+      background: var(--bg-elevated);
+      box-shadow: var(--shadow-float);
+    }
+    #settingsChoices { width: 246px; display: flex; flex-direction: column; overflow: hidden; }
+    #settingsOptions { min-height: 0; overflow: auto; }
+    #settingsSearch, #settingsBack { flex: none; }
+    .settings-search {
+      width: 100%;
+      margin: 2px 0 5px;
+      padding: 8px;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      background: var(--bg-panel);
+      color: var(--text);
+      font: inherit;
+    }
+    .settings-empty { padding: 8px; color: var(--text-2); }
+
+    .settings-option {
+      display: flex;
+      align-items: center;
+      width: 100%;
+      gap: 9px;
+      min-height: 44px;
+      padding: 8px 11px;
+      border: 0;
+      border-radius: 11px;
+      background: transparent;
+      color: var(--text);
+      text-align: left;
+      font-size: 13px;
+    }
+    .settings-option:hover, .settings-option[aria-expanded="true"] { background: var(--bg-subtle); }
+    .settings-option:disabled { cursor: default; }
+    .settings-option .icon, .settings-value { color: var(--text-2); }
+    .settings-option[aria-pressed] .icon, .settings-value { margin-left: auto; }
+    .settings-option .settings-label { flex: none; }
+    .settings-panel .settings-option + .settings-option { margin-top: 2px; }
+    .settings-popover[data-stacked] #settingsChoices { width: 290px; }
+    .settings-popover:not([data-stacked]) #settingsBack { display: none; }
+    #settingsBack { color: var(--text-2); border-bottom: 1px solid var(--border); }
+    html[data-layout="compact"] .composer-settings { min-height: 34px; }
+    .attachment-list { display: flex; flex-wrap: wrap; gap: 5px; margin: 5px 0; }
+    .attachment-chip {
+      display: inline-flex;
+      align-items: center;
+      min-width: 0;
+      max-width: 100%;
+      gap: 4px;
+      padding: 3px 7px;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      background: var(--bg-subtle);
+      color: var(--text-2);
+      font-size: 12px;
+    }
+    .attachment-chip button {
+      flex: none;
+      min-width: 24px;
+      min-height: 24px;
+      border: 0;
+      border-radius: 6px;
+      background: transparent;
+      color: inherit;
+    }
+    .attachment-chip button:hover { background: var(--bg-panel); }
     .composer-hint { margin: 6px 3px 0; font: 9.5px var(--font-mono); color: var(--text-3); display: flex; gap: 8px; flex-wrap: wrap; }
 
     @keyframes blink { 0%, 100% { opacity: 1; } 50% { opacity: 0.35; } }
@@ -2007,6 +2101,7 @@
       <symbol id="i-terminal" viewBox="0 0 24 24"><path d="m5 17 6-5-6-5M12 19h7"/></symbol>
       <symbol id="i-file" viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/></symbol>
       <symbol id="i-download" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M7 10l5 5 5-5M12 15V3"/></symbol>
+      <symbol id="i-link" viewBox="0 0 24 24"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></symbol>
       <symbol id="i-copy" viewBox="0 0 24 24"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></symbol>
       <symbol id="i-sparkles" viewBox="0 0 24 24"><path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9z"/><path d="M19 15l.8 2.2L22 18l-2.2.8L19 21l-.8-2.2L16 18l2.2-.8z"/></symbol>
       <symbol id="i-zap" viewBox="0 0 24 24"><path d="M4 14a1 1 0 0 1-.78-1.63l9.9-10.2a.5.5 0 0 1 .86.46l-1.92 6.02A1 1 0 0 0 13 10h7a1 1 0 0 1 .78 1.63l-9.9 10.2a.5.5 0 0 1-.86-.46l1.92-6.02A1 1 0 0 0 11 14z"/></symbol>
@@ -2062,9 +2157,9 @@
               </div>
               <p class="login-error" id="loginError" role="alert" hidden></p>
               <button class="btn-primary" id="loginSubmit" type="submit">
-                <svg class="icon" id="loginArrow" aria-hidden="true"><use href="#i-corner-down-left"></use></svg>
                 <span class="login-spinner" id="loginSpinner" hidden aria-hidden="true"></span>
                 <span id="loginSubmitLabel">连接任务台</span>
+                <svg class="icon" id="loginArrow" aria-hidden="true"><use href="#i-corner-down-left"></use></svg>
               </button>
               <p id="loginStatus" class="login-status" role="status" aria-live="polite" hidden></p>
             </form>
@@ -2183,12 +2278,17 @@
               <form class="composer" id="composerForm">
                 <div class="chip-row" id="quickChips">
                   <span class="chip-label"><svg class="icon" style="width:11px;height:11px"><use href="#i-zap"></use></svg><span id="cueLabel">Veloce Cue</span></span>
-                  <button class="chip" type="button" data-template="report">📄 Markdown 报告</button>
+                  <button class="chip" type="button" data-template="report"><svg class="icon icon-sm" aria-hidden="true"><use href="#i-file"></use></svg> Markdown 报告</button>
                   <button class="chip" type="button" data-action="cancel" hidden>■ 取消任务</button>
                   <button class="chip" type="button" data-action="retry" hidden>↻ 重试任务</button>
-                  <button class="chip" type="button" data-action="copy">🔗 复制会话链接</button>
+                  <button class="chip" type="button" data-action="copy"><svg class="icon icon-sm" aria-hidden="true"><use href="#i-link"></use></svg> 复制会话链接</button>
                 </div>
+                <div class="attachment-list" id="attachmentDraft" aria-label="待发送附件" hidden></div>
                 <div class="composer-row">
+                  <input id="attachmentInput" type="file" multiple hidden accept=".doc,.docx,.docm,.xls,.xlsx,.xlsm,.xlsb,.ppt,.pptx,.pptm,.pps,.ppsx,.ppsm,.pot,.odt,.ods,.odp,.rtf,.epub,.csv,.pdf,.md,.markdown,.png,.jpg,.jpeg,.gif,.webp,.avif,.bmp,.ico">
+                  <button class="icon-btn plain" type="button" id="attachBtn" aria-label="添加文档或图片" title="添加文档或图片">
+                    <svg class="icon"><use href="#i-plus"></use></svg>
+                  </button>
                   <textarea id="promptInput" rows="1" placeholder="向 Veloce 下达指令，Enter 发送，Shift+Enter 换行" aria-label="任务描述"></textarea>
                   <button class="icon-btn plain" type="button" id="interruptBtn" hidden aria-label="取消当前任务" title="取消当前任务">
                     <svg class="icon"><use href="#i-square"></use></svg>
@@ -2198,10 +2298,9 @@
                     <svg class="icon"><use href="#i-arrow-up"></use></svg>
                   </button>
                 </div>
-                <div class="composer-models" id="composerModels" hidden>
-                  <select id="composerModel" aria-label="下一条消息的模型" title="下一条消息的模型"></select>
-                  <select id="composerThinking" aria-label="下一条消息的思考等级" title="下一条消息的思考等级"></select>
-                </div>
+                <button class="composer-settings" id="composerSettings" type="button" popovertarget="modelSettings" aria-expanded="false" hidden>
+                  <span id="settingsSummary">模型与思考等级</span><svg class="icon"><use href="#i-chevron-up"></use></svg>
+                </button>
                 <div class="composer-hint">
                   <span id="composerHint">Enter 发送 · Shift+Enter 换行</span>
                   <span>⌘K 命令面板</span>
@@ -2568,6 +2667,27 @@
       <div class="sr-only" id="announcer" aria-live="polite"></div>
     </div>
   </div>
+  <div class="settings-popover" id="modelSettings" popover aria-label="模型与思考等级">
+    <div class="settings-panel" id="settingsMain">
+      <button class="settings-option" type="button" data-setting="thinking" aria-expanded="false" aria-controls="settingsChoices">
+        <span class="settings-label">思考等级</span><span class="settings-value" id="thinkingValue"></span>
+        <svg class="icon"><use href="#i-chevron-right"></use></svg>
+      </button>
+      <button class="settings-option" type="button" data-setting="model" aria-expanded="false" aria-controls="settingsChoices">
+        <span class="settings-label">模型</span><span class="settings-value" id="modelValue"></span>
+        <svg class="icon"><use href="#i-chevron-right"></use></svg>
+      </button>
+    </div>
+    <div class="settings-panel" id="settingsChoices" hidden>
+      <button class="settings-option" type="button" id="settingsBack">
+        <svg class="icon"><use href="#i-chevron-left"></use></svg><span>返回</span>
+      </button>
+      <input class="settings-search" id="settingsSearch" type="search" placeholder="搜索模型或供应商" aria-label="搜索模型或供应商" hidden>
+      <div id="settingsOptions"></div>
+      <div class="settings-empty" id="settingsEmpty" hidden>没有匹配的模型</div>
+    </div>
+  </div>
+
   <script src="/vendor/marked.js" defer></script>
   <script src="/vendor/highlight.js" defer></script>
   <script src="/vendor/purify.js" defer></script>

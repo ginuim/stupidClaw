@@ -23,9 +23,8 @@
     "baseUrl": "https://api.deepseek.com/v1",
     "apiType": "openai-completions",
     "models": [
-      { "value": "deepseek:deepseek-flash", "name": "DeepSeek V4.1 Flash" },
-      { "value": "deepseek:deepseek-chat", "name": "DeepSeek Chat (V3)" },
-      { "value": "deepseek:deepseek-reasoner", "name": "DeepSeek Reasoner (R1)" }
+      { "value": "deepseek:deepseek-flash", "name": "DeepSeek-V4.1-Flash" },
+      { "value": "deepseek:deepseek-v4-pro", "name": "DeepSeek-V4-Pro" }
     ]
   },
   {
@@ -35,8 +34,8 @@
     "baseUrl": "https://api.moonshot.cn/v1",
     "apiType": "openai-completions",
     "models": [
-      { "value": "kimi:kimi-k2.5", "name": "Kimi K2.5 (Agent Swarm / 视觉与代码)" },
-      { "value": "kimi:kimi-k2-thinking", "name": "Kimi K2 Thinking (深度推理增强)" }
+      { "value": "kimi:kimi-k3", "name": "Kimi K3" },
+      { "value": "kimi:kimi-k3.1-pro", "name": "Kimi K3.1 Pro" }
     ]
   },
   {
@@ -120,6 +119,15 @@
     "envKey": "XAI_API_KEY",
     "models": [
       { "value": "xai:grok-latest", "name": "Grok Latest" }
+    ]
+  },
+  {
+    "value": "mistral",
+    "name": "Mistral AI",
+    "envKey": "MISTRAL_API_KEY",
+    "models": [
+      { "value": "mistral:mistral-medium-latest", "name": "Mistral Medium" },
+      { "value": "mistral:devstral-latest", "name": "Devstral" }
     ]
   },
   {

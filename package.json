@@ -13,7 +13,7 @@
     "models.example.json"
   ],
   "scripts": {
-    "dev": "tsx src/index.ts",
+    "dev": "pnpm vendor:sync && tsx src/index.ts",
     "build": "pnpm vendor:sync && tsc",
     "release": "npm version patch && npm publish --auth-type=web",
     "prepublishOnly": "pnpm run build",
@@ -33,6 +33,7 @@
   "dependencies": {
     "@earendil-works/pi-ai": "1.5.0",
     "@earendil-works/pi-coding-agent": "1.5.0",
+    "@firecrawl/anydoc-wasm": "0.2.4",
     "@highlightjs/cdn-assets": "^11.12.0",
     "@inquirer/prompts": "^8.3.0",
     "dompurify": "3.4.17",

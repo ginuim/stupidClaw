@@ -1,6 +1,8 @@
 import fs from "node:fs";
 import { clampThinkingLevel, getSupportedThinkingLevels } from "@earendil-works/pi-ai";
 import { isThinkingLevel, readModelConfig, splitModelRef, type ModelConfig, type ModelSelection } from "./model-config.js";
+import { canonicalThinkingLevel } from "./deepseek-models.js";
+import { automaticModelRefs, refreshProviderModels, registerDiscoveredModels } from "./provider-discovery.js";
 import { ToolControl, createTimedBashTool } from "./tool-control.js";
 import {
   createReadToolDefinition,
@@ -293,12 +295,14 @@ function pickModel(modelRegistry: ModelRegistry) {
     }
   }
 
-  // 默认兜底：优先找 minimax-cn，找不到就用第一个可用的
+  // 保留 MiniMax 优先级，然后从目录里选择当前可用的聊天模型。
+  const discovered = new Set(automaticModelRefs(modelRegistry));
+  const candidates = available.filter((model) => discovered.has(modelRef(model)));
   return (
-    modelRegistry.find("minimax-cn", "MiniMax-M2.5") ??
-    available.find((m) => m.provider === "minimax-cn") ??
-    available.find((m) => m.provider === "minimax") ??
-    available[0]
+    candidates.find((m) => m.provider === "minimax-cn" && m.id === "MiniMax-M2.5") ??
+    candidates.find((m) => m.provider === "minimax-cn") ??
+    candidates.find((m) => m.provider === "minimax") ??
+    candidates[0]
   );
 }
 
@@ -316,47 +320,6 @@ async function createModelRegistry(config = readModelConfig()) {
   }
 
   const registry = new ModelRegistry(modelRuntime);
-
-  // Ollama（本地模型，OpenAI 兼容，无需 API Key）
-  const ollamaModelIds = configuredModelIds("ollama", config);
-  if (ollamaModelIds.length) {
-    const ollamaBaseUrl = (process.env.OLLAMA_BASE_URL ?? "http://localhost:11434/v1").replace(/\/+$/, "");
-    registry.registerProvider("ollama", {
-      baseUrl: ollamaBaseUrl,
-      apiKey: "ollama",
-      api: "openai-completions",
-      models: ollamaModelIds.map((id) => ({ id, name: id, reasoning: false, input: ["text"], cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, contextWindow: 32768, maxTokens: 4096 })),
-    });
-    debugLog(`ollama provider registered, baseUrl=${ollamaBaseUrl}`);
-  }
-
-  // LM Studio（本地模型，OpenAI 兼容，无需 API Key）
-  const lmstudioModelIds = configuredModelIds("lmstudio", config);
-  if (lmstudioModelIds.length) {
-    const lmstudioBaseUrl = (process.env.LMSTUDIO_BASE_URL ?? "http://localhost:1234/v1").replace(/\/+$/, "");
-    registry.registerProvider("lmstudio", {
-      baseUrl: lmstudioBaseUrl,
-      apiKey: "lm-studio",
-      api: "openai-completions",
-      models: lmstudioModelIds.map((id) => ({ id, name: id, reasoning: false, input: ["text"], cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, contextWindow: 32768, maxTokens: 4096 })),
-    });
-    debugLog(`lmstudio provider registered, baseUrl=${lmstudioBaseUrl}`);
-  }
-
-  // DeepSeek 官方（OpenAI 兼容）
-  if (process.env.DEEPSEEK_API_KEY) {
-    registry.registerProvider("deepseek", {
-      baseUrl: (process.env.DEEPSEEK_BASE_URL || "https://api.deepseek.com/v1").replace(/\/+$/, ""),
-      apiKey: process.env.DEEPSEEK_API_KEY,
-      api: "openai-completions",
-      models: [
-        { id: "deepseek-flash", compat: { thinkingFormat: "deepseek" }, name: "DeepSeek V4.1 Flash", reasoning: true, input: ["text", "image"], cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, contextWindow: 1000000, maxTokens: 8192, thinkingLevelMap: { minimal: "low", low: "low", medium: "high", high: "high", xhigh: "high", max: "max" } },
-        { id: "deepseek-chat", name: "DeepSeek Chat (V3)", reasoning: false, input: ["text"], cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, contextWindow: 65536, maxTokens: 8192 },
-        { id: "deepseek-reasoner", name: "DeepSeek Reasoner (R1)", reasoning: true, input: ["text"], cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, contextWindow: 65536, maxTokens: 8192 },
-      ],
-    });
-    debugLog("deepseek provider registered");
-  }
 
   // Kimi（Moonshot AI，OpenAI 兼容）
   if (process.env.MOONSHOT_API_KEY) {
@@ -407,37 +370,8 @@ async function createModelRegistry(config = readModelConfig()) {
     debugLog("bigmodel provider registered");
   }
 
-  // 自定义 OpenAI 兼容接口
-  if (process.env.CUSTOM_OPENAI_BASE_URL && process.env.CUSTOM_OPENAI_API_KEY) {
-    const modelIds = configuredModelIds("custom-openai", config);
-    registry.registerProvider("custom-openai", {
-      baseUrl: process.env.CUSTOM_OPENAI_BASE_URL,
-      apiKey: process.env.CUSTOM_OPENAI_API_KEY,
-      api: "openai-completions",
-      models: modelIds.map((modelId) => ({ id: modelId, name: modelId, reasoning: false, input: ["text"], cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, contextWindow: 128000, maxTokens: 8192 })),
-    });
-    debugLog(`custom-openai provider registered, baseUrl=${process.env.CUSTOM_OPENAI_BASE_URL}`);
-  }
-
-  // 自定义 Anthropic 兼容接口
-  if (process.env.CUSTOM_ANTHROPIC_BASE_URL && process.env.CUSTOM_ANTHROPIC_API_KEY) {
-    const modelIds = configuredModelIds("custom-anthropic", config);
-    registry.registerProvider("custom-anthropic", {
-      baseUrl: process.env.CUSTOM_ANTHROPIC_BASE_URL,
-      apiKey: process.env.CUSTOM_ANTHROPIC_API_KEY,
-      api: "anthropic-messages",
-      models: modelIds.map((modelId) => ({ id: modelId, name: modelId, reasoning: false, input: ["text"], cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, contextWindow: 200000, maxTokens: 8192 })),
-    });
-    debugLog(`custom-anthropic provider registered, baseUrl=${process.env.CUSTOM_ANTHROPIC_BASE_URL}`);
-  }
-
+  registerDiscoveredModels(registry, config);
   return { registry, modelRuntime };
-}
-
-function configuredModelIds(provider: string, config?: ModelConfig): string[] {
-  const refs = config ? Object.keys(config.models) : [process.env.STUPID_MODEL ?? ""];
-  return refs.filter((ref) => ref.startsWith(`${provider}:`) && ref.length > provider.length + 1)
-    .map((ref) => splitModelRef(ref)[1]);
 }
 
 function modelRef(model: { provider: string; id: string }): string {
@@ -452,15 +386,18 @@ function defaultThinkingLevel() {
 
 export async function getModelCatalog() {
   const config = readModelConfig();
+  await refreshProviderModels();
   const { registry } = await createModelRegistry(config);
   const legacyModel = config ? undefined : pickModel(registry);
   const defaultModel = config?.defaultModel ?? (legacyModel && modelRef(legacyModel));
-  const models = (config ? Object.keys(config.models) : defaultModel ? [defaultModel] : []).flatMap((ref) => {
+  const refs = config ? Object.keys(config.models)
+    : [...new Set([...(defaultModel ? [defaultModel] : []), ...automaticModelRefs(registry)])];
+  const models = refs.flatMap((ref) => {
     const model = registry.find(...splitModelRef(ref));
     if (!model || !registry.hasConfiguredAuth(model)) return [];
     const levels = getSupportedThinkingLevels(model);
     const requested = config ? config.models[ref].thinkingLevel ?? "off" : defaultThinkingLevel();
-    return [{ ref, name: model.name, levels, thinkingLevel: clampThinkingLevel(model, requested) }];
+    return [{ ref, name: model.name, levels, thinkingLevel: clampThinkingLevel(model, canonicalThinkingLevel(model, requested)) }];
   });
   return { defaultModel, models };
 }
@@ -626,6 +563,7 @@ async function chatWithPi(input: ChatInput, sessionKey: string): Promise<string 
     return null;
   }
   const { session, modelRegistry } = chatSession;
+  registerDiscoveredModels(modelRegistry, config);
   const legacyModel = preferred ? undefined : pickModel(modelRegistry);
   const first = preferred ?? modelRef(legacyModel ?? session.model!);
   const chain = [...new Set([first, ...(config?.fallback ?? [])])];
@@ -645,10 +583,11 @@ async function chatWithPi(input: ChatInput, sessionKey: string): Promise<string 
       if (!modelRegistry.hasConfiguredAuth(model)) {
         throw new ModelUnavailableError(`缺少 ${model.provider} 的认证配置，请检查 ${PROVIDER_ENV_KEY_MAP[model.provider] ?? "供应商密钥"}。`);
       }
-      if (!session.model || modelRef(session.model) !== ref) await session.setModel(model);
+      if (!session.model || modelRef(session.model) !== ref ||
+          session.model !== model) await session.setModel(model);
       const thinkingLevel = (ref === first ? modelSelection?.thinkingLevel : undefined) ??
         (config ? config.models[ref].thinkingLevel ?? "off" : defaultThinkingLevel());
-      session.setThinkingLevel(thinkingLevel);
+      session.setThinkingLevel(canonicalThinkingLevel(model, thinkingLevel));
       signal?.throwIfAborted();
       return await promptModel(input, chatSession, () => { steeringDelivered = true; });
     } catch (error) {

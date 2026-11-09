@@ -15,7 +15,7 @@
  *   GET  /api/tasks/:id/file?path=&preview=1  制品预览 / 下载
  *   GET  /api/system              本机 CPU / 内存 / 硬盘占用
  *   WS   /events                   实时变更通知
- * 远程模式使用 WebRTC 数据通道；不包含上传、终端和触控接管。
+ * 远程模式使用 WebRTC 数据通道；不包含终端和触控接管。
  * ========================================================================= */
 
 const $ = (id) => document.getElementById(id);
@@ -402,46 +402,219 @@ function apiTask(id) {
 }
 
 let modelCatalog;
+let modelRef = "", thinkingLevel = "off", settingsSection = "";
 const thinkingLabels = {
   off: "关闭", minimal: "极低", low: "低", medium: "中", high: "高", xhigh: "极高", max: "最大"
 };
 
-function renderThinkingOptions() {
-  const model = modelCatalog?.models.find((item) => item.ref === $("composerModel").value);
-  const select = $("composerThinking");
-  select.replaceChildren(...(model?.levels ?? ["off"])
-    .map((level) => new Option("思考 · " + thinkingLabels[level], level)));
-  select.value = model?.thinkingLevel ?? "off";
-  select.disabled = !model || model.levels.length <= 1;
+function selectedModel() {
+  return modelCatalog?.models.find((model) => model.ref === modelRef);
 }
 
-async function loadModelCatalog(version) {
+function updateSettings() {
+  const model = selectedModel();
+  const name = model?.name || modelCatalog?.defaultModel || "主机默认模型";
+  const level = thinkingLabels[thinkingLevel];
+  $("modelValue").textContent = name;
+  $("thinkingValue").textContent = level;
+  $("settingsSummary").textContent = name + " · " + level;
+  $("composerSettings").title = "模型与思考等级：" + name + " · " + level;
+}
+
+function positionSettings() {
+  const popover = $("modelSettings");
+  const anchor = $("composerSettings").getBoundingClientRect();
+  const stacked = window.innerWidth < 570;
+  popover.toggleAttribute("data-stacked", stacked);
+  $("settingsMain").hidden = stacked && Boolean(settingsSection);
+  $("settingsChoices").hidden = !settingsSection;
+  popover.style.setProperty("--settings-height", Math.max(44, Math.floor(anchor.top - 16)) + "px");
+  popover.style.bottom = Math.max(8, window.innerHeight - anchor.top + 7) + "px";
+  popover.style.left = Math.max(8, Math.min(anchor.left, window.innerWidth - popover.offsetWidth - 8)) + "px";
+}
+
+function filterModelChoices() {
+  const query = $("settingsSearch").value.trim().toLowerCase();
+  let visible = 0;
+  for (const option of $("settingsOptions").children) {
+    option.hidden = settingsSection === "model" && !option.dataset.search.includes(query);
+    if (!option.hidden) visible += 1;
+  }
+  $("settingsEmpty").hidden = settingsSection !== "model" || Boolean(visible);
+}
+
+function showSettingsSection(section) {
+  const search = $("settingsSearch");
+  if (section !== settingsSection) search.value = "";
+  settingsSection = section;
+  search.hidden = section !== "model";
+  const choices = $("settingsOptions");
+  choices.replaceChildren();
+  const triggers = $("settingsMain").querySelectorAll("[data-setting]");
+  triggers.forEach((button) => button.setAttribute("aria-expanded", String(button.dataset.setting === section)));
+  if (section) {
+    const model = selectedModel();
+    const modelChoices = (modelCatalog?.models ?? []).map((item) => [item.ref, item.name || item.ref]);
+    if (section === "model" && !modelChoices.some(([ref]) => ref === modelCatalog.defaultModel)) {
+      modelChoices.unshift(["", modelCatalog.defaultModel || "主机默认模型"]);
+    }
+    const options = section === "model" ? modelChoices
+      : (model?.levels ?? ["off"]).map((level) => [level, thinkingLabels[level]]);
+    const current = section === "model" ? modelRef : thinkingLevel;
+    for (const [value, label] of options) {
+      const option = make("button", "settings-option");
+      option.type = "button";
+      option.title = section === "model" ? value || label : label;
+      const provider = section === "model" && value ? value.split(":", 1)[0] : "";
+      option.dataset.search = (label + " " + value).toLowerCase();
+      option.appendChild(make("span", null, provider ? label + " · " + provider : label));
+      option.setAttribute("aria-pressed", String(current === value));
+      if (current === value) option.appendChild(iconEl("check"));
+      option.addEventListener("click", () => {
+        if (section === "model" && modelRef !== value) {
+          modelRef = value;
+          thinkingLevel = selectedModel()?.thinkingLevel ?? "off";
+        } else if (section === "thinking") thinkingLevel = value;
+        updateSettings();
+        $("modelSettings").hidePopover();
+        $("composerSettings").focus();
+      });
+      choices.appendChild(option);
+    }
+  }
+  filterModelChoices();
+  positionSettings();
+  if (section === "model" && document.activeElement === search) return;
+  if (section) (choices.querySelector('[aria-pressed="true"]') || choices.firstElementChild)?.focus();
+}
+
+async function loadModelCatalog(version, preserveSelection = false) {
   try {
     const catalog = await request("/api/tasks/models").then((response) => response.json());
     if (version !== state.enterVersion) return;
+    if (preserveSelection && JSON.stringify(modelCatalog) === JSON.stringify(catalog)) return;
     modelCatalog = catalog;
-    const select = $("composerModel");
-    const options = catalog.models.map((model) => new Option(model.ref, model.ref));
-    if (!catalog.models.some((model) => model.ref === catalog.defaultModel)) {
-      options.unshift(new Option(catalog.defaultModel || "主机默认模型", ""));
+    const keep = preserveSelection && Boolean(selectedModel());
+    if (!keep) {
+      modelRef = catalog.models.some((model) => model.ref === catalog.defaultModel) ? catalog.defaultModel : "";
     }
-    select.replaceChildren(...options);
-    select.value = catalog.models.some((model) => model.ref === catalog.defaultModel) ? catalog.defaultModel : "";
-    renderThinkingOptions();
-    $("composerModels").hidden = !catalog.models.length;
+    const model = selectedModel();
+    if (!keep || !model?.levels.includes(thinkingLevel)) thinkingLevel = model?.thinkingLevel ?? "off";
+    updateSettings();
+    $("composerSettings").hidden = !catalog.models.length;
+    if ($("modelSettings").matches(":popover-open")) {
+      if (!catalog.models.length) $("modelSettings").hidePopover();
+      else showSettingsSection(settingsSection);
+    }
   } catch (error) {
     if (version === state.enterVersion && error.status === 503) showToast(error.message, "error");
   }
 }
 
-function apiSubmit(text, sessionId) {
-  const model = modelCatalog && $("composerModel").value;
-  const selection = model ? { model, thinkingLevel: $("composerThinking").value } : {};
+function apiSubmit(text, sessionId, attachments, selection) {
+  const body = JSON.stringify({ text, sessionId: sessionId || undefined, ...selection,
+    attachments: attachments.length ? attachments : undefined });
+  if (attachments.length && new TextEncoder().encode(body).length > 16 * 1024 * 1024) {
+    throw new Error("消息体积超过 16 MB，请减少附件后再发送。");
+  }
   return request("/api/tasks", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ text, sessionId: sessionId || undefined, ...selection })
+    body,
+    chunked: attachments.length > 0 && body.length > 16_000
   }).then((response) => response.json());
+}
+
+const DOCUMENT_EXT = /\.(docx?|docm|xlsx?|xlsm|xlsb|pptx?|pptm|ppsx?|ppsm|pot|odt|ods|odp|rtf|epub|csv|pdf|md|markdown)$/i;
+let draftFiles = [];
+
+function renderDraftFiles() {
+  const draft = $("attachmentDraft");
+  draft.hidden = !draftFiles.length;
+  draft.replaceChildren(...draftFiles.map((file) => {
+    const chip = make("span", "attachment-chip");
+    const name = make("span", null, file.name);
+    name.title = file.name;
+    const remove = make("button", null, "×");
+    remove.type = "button";
+    remove.setAttribute("aria-label", "移除 " + file.name);
+    remove.disabled = submittingPrompt;
+    remove.addEventListener("click", () => {
+      draftFiles = draftFiles.filter((item) => item !== file);
+      renderDraftFiles();
+      $("attachBtn").focus();
+    });
+    chip.append(name, remove);
+    return chip;
+  }));
+  renderComposerState();
+}
+
+function addDraftFiles(files) {
+  if (submittingPrompt) return;
+  const next = [...draftFiles, ...files];
+  if (next.length > 6 || next.reduce((sum, file) => sum + file.size, 0) > 8 * 1024 * 1024) {
+    showToast("每条消息最多 6 个附件，原件合计不超过 8 MB。", "error");
+    return;
+  }
+  const invalid = next.find((file) => !file.size || !(IMAGE_EXT.test(file.name) || DOCUMENT_EXT.test(file.name)));
+  if (invalid) {
+    showToast("文件为空或格式不受支持：" + invalid.name, "error");
+    return;
+  }
+  draftFiles = next;
+  renderDraftFiles();
+}
+
+function readFileBase64(file) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(reader.result.split(",")[1]);
+    reader.onerror = () => reject(new Error("无法读取文件"));
+    reader.readAsDataURL(file);
+  });
+}
+
+function convertDocument(worker, file) {
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error("文档转换超时")), 45_000);
+    worker.onmessage = ({ data }) => {
+      clearTimeout(timer);
+      if (data.error) reject(new Error(data.error));
+      else resolve(data.markdown);
+    };
+    worker.onerror = () => {
+      clearTimeout(timer);
+      reject(new Error("无法加载文档转换器"));
+    };
+    worker.postMessage(file);
+  });
+}
+
+async function prepareAttachments(files) {
+  let worker, markdownBytes = 0;
+  const attachments = [];
+  try {
+    for (const file of files) {
+      try {
+        const name = file.name.replace(/[<>:"|?*\x00-\x1f\x7f/\\]/g, "_");
+        if (new TextEncoder().encode(name).length > 200) throw new Error("文件名过长");
+        const attachment = { name, data: await readFileBase64(file) };
+        if (!IMAGE_EXT.test(name) && !MARKDOWN_EXT.test(name)) {
+          worker ??= new Worker("/document-worker.js", { type: "module" });
+          attachment.markdown = await convertDocument(worker, file);
+          markdownBytes += new TextEncoder().encode(attachment.markdown).length;
+          if (markdownBytes > 2 * 1024 * 1024) throw new Error("转换后的 Markdown 合计超过 2 MB");
+        }
+        attachments.push(attachment);
+      } catch (error) {
+        throw new Error(file.name + "：" + error.message);
+      }
+    }
+    return attachments;
+  } finally {
+    worker?.terminate();
+  }
 }
 
 function apiSteer(id, text) {
@@ -581,7 +754,10 @@ async function enter(value) {
 function disconnect(message) {
   state.enterVersion += 1;
   modelCatalog = undefined;
-  $("composerModels").hidden = true;
+  if ($("modelSettings").matches(":popover-open")) $("modelSettings").hidePopover();
+  $("composerSettings").hidden = true;
+  draftFiles = [];
+  renderDraftFiles();
   const socket = state.socket;
   state.socket = null;
   if (socket) { try { socket.close(); } catch { /* 已关闭 */ } }
@@ -699,6 +875,7 @@ function messageView(message) {
     result: message.result || "",
     error: message.error || "",
     plan: message.plan || "",
+    attachments: message.attachments,
     steering: message.steering,
     toolCount: message.toolCount || 0,
     tools: Array.isArray(message.tools) ? message.tools : [],
@@ -1527,6 +1704,16 @@ function appendTurn(fragment, task, viewState) {
   userHead.appendChild(make("span", null, formatClock(task.createdAt)));
   userBubble.appendChild(userHead);
   userBubble.appendChild(make("div", "msg-text", task.text));
+  if (task.attachments?.length) {
+    const attachments = make("div", "attachment-list");
+    for (const file of task.attachments) {
+      const chip = make("span", "attachment-chip");
+      chip.title = file.markdownPath ? file.path + "\n" + file.markdownPath : file.path;
+      chip.appendChild(make("span", null, file.name));
+      attachments.appendChild(chip);
+    }
+    userBubble.appendChild(attachments);
+  }
   if (running) {
     const pill = make("span", "msg-status");
     const icon = iconEl("loader");
@@ -2568,13 +2755,21 @@ function renderComposerState() {
   document.querySelectorAll('[data-action="retry"]').forEach((node) => { node.hidden = !retryable; });
   $("interruptBtn").hidden = !active;
   const running = runningWebMessage();
-  const ready = !submittingPrompt && Boolean($("promptInput").value.trim());
+  const hasFiles = draftFiles.length > 0;
+  const ready = !submittingPrompt && (hasFiles || Boolean($("promptInput").value.trim()));
+  $("attachBtn").disabled = submittingPrompt;
   $("sendBtn").disabled = !ready;
-  $("sendBtn").title = running ? "追加指令（Steer）" : "提交任务";
+  $("sendBtn").title = running ? (hasFiles ? "排队发送附件" : "追加指令（Steer）") : "提交任务";
+  $("sendBtn").setAttribute("aria-busy", String(submittingPrompt));
+  const sendIcon = $("sendBtn").querySelector("svg");
+  sendIcon.classList.toggle("spinning", submittingPrompt && hasFiles);
+  sendIcon.firstElementChild.setAttribute("href", submittingPrompt && hasFiles ? "#i-loader" : "#i-arrow-up");
   $("sendBtn").setAttribute("aria-label", $("sendBtn").title);
-  $("followUpBtn").hidden = !running;
+  $("followUpBtn").hidden = !running || hasFiles;
   $("followUpBtn").disabled = !ready;
-  $("composerHint").textContent = running
+  $("composerHint").textContent = hasFiles
+    ? (submittingPrompt ? "正在处理附件…" : running ? "附件将随下一条消息排队发送" : "文档将在浏览器转换后随原件发送")
+    : running
     ? "发送键追加到当前回合 · Alt+Enter 排队执行"
     : "Enter 发送 · Shift+Enter 换行";
 }
@@ -2819,7 +3014,7 @@ function toggleTheme() {
 async function submitPrompt({ followUp = false } = {}) {
   const input = $("promptInput");
   const text = input.value.trim();
-  if (!text) {
+  if (!text && !draftFiles.length) {
     input.focus();
     return;
   }
@@ -2827,13 +3022,19 @@ async function submitPrompt({ followUp = false } = {}) {
   const sessionId = state.sessionId;
   const token = state.token;
   const running = runningWebMessage();
-  const steer = !followUp && running;
+  const files = draftFiles;
+  const steer = !followUp && !files.length && running;
+  const selection = modelCatalog && modelRef ? { model: modelRef, thinkingLevel } : {};
   const draft = input.value;
   submittingPrompt = true;
-  renderComposerState();
+  renderDraftFiles();
   try {
-    const result = steer ? await apiSteer(steer.taskId, text) : await apiSubmit(text, sessionId);
+    const attachments = files.length ? await prepareAttachments(files) : [];
     if (state.token !== token || state.sessionId !== sessionId) return;
+    const result = steer ? await apiSteer(steer.taskId, text) : await apiSubmit(text, sessionId, attachments, selection);
+    if (state.token !== token) return;
+    if (draftFiles === files) draftFiles = [];
+    if (state.sessionId !== sessionId) return;
     if (input.value === draft) input.value = "";
     autoGrow();
     const message = steer ? "追加指令已进入当前回合" : running ? "下一条消息已排队" : "任务已提交";
@@ -2856,7 +3057,7 @@ async function submitPrompt({ followUp = false } = {}) {
     }
   } finally {
     submittingPrompt = false;
-    renderComposerState();
+    renderDraftFiles();
   }
 }
 
@@ -3184,7 +3385,42 @@ function bindEvents() {
     });
   });
   $("followUpBtn").addEventListener("click", () => { void submitPrompt({ followUp: true }); });
-  $("composerModel").addEventListener("change", renderThinkingOptions);
+  const settings = $("modelSettings");
+  settings.addEventListener("toggle", ({ newState }) => {
+    const open = newState === "open";
+    $("composerSettings").setAttribute("aria-expanded", String(open));
+    if (open) {
+      showSettingsSection("");
+      $("settingsMain").querySelector("button").focus();
+      void loadModelCatalog(state.enterVersion, true);
+    }
+  });
+  $("settingsMain").addEventListener("click", (event) => {
+    const section = event.target.closest("[data-setting]")?.dataset.setting;
+    if (section) showSettingsSection(section === settingsSection ? "" : section);
+  });
+  $("settingsSearch").addEventListener("input", () => {
+    filterModelChoices();
+    positionSettings();
+  });
+  $("settingsBack").addEventListener("click", () => {
+    const section = settingsSection;
+    showSettingsSection("");
+    $("settingsMain").querySelector(`[data-setting="${section}"]`).focus();
+  });
+  window.addEventListener("resize", () => {
+    if (settings.matches(":popover-open")) positionSettings();
+  });
+  const attachmentInput = $("attachmentInput");
+  $("attachBtn").addEventListener("click", () => attachmentInput.click());
+  attachmentInput.addEventListener("change", () => {
+    addDraftFiles(attachmentInput.files);
+    attachmentInput.value = "";
+  });
+  $("promptInput").addEventListener("paste", (event) => {
+    const files = [...(event.clipboardData?.files || [])].filter((file) => IMAGE_EXT.test(file.name));
+    if (files.length) addDraftFiles(files);
+  });
   $("composerForm").addEventListener("submit", (event) => {
     event.preventDefault();
     void submitPrompt();

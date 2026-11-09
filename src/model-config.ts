@@ -7,9 +7,18 @@ export interface ModelSelection {
   thinkingLevel?: ThinkingLevel;
 }
 
+interface ModelOptions {
+  thinkingLevel?: ThinkingLevel;
+  name?: string;
+  input?: ("text" | "image")[];
+  contextWindow?: number;
+  maxTokens?: number;
+  thinkingLevels?: ThinkingLevel[];
+}
+
 export interface ModelConfig {
   defaultModel: string;
-  models: Record<string, { thinkingLevel?: ThinkingLevel }>;
+  models: Record<string, ModelOptions>;
   fallback: string[];
 }
 
@@ -39,7 +48,30 @@ export function parseModelConfig(value: unknown): ModelConfig {
     if (thinkingLevel !== undefined && !isThinkingLevel(thinkingLevel)) {
       throw new Error(`模型 ${ref} 的 thinkingLevel 无效。`);
     }
-    models[ref] = { thinkingLevel };
+    const { name, input, contextWindow, maxTokens, thinkingLevels } = entry;
+    if (name !== undefined && (typeof name !== "string" || !name.trim() || name.length > 120)) {
+      throw new Error(`模型 ${ref} 的 name 无效。`);
+    }
+    if (input !== undefined && (!Array.isArray(input) || !input.includes("text") ||
+        input.some((item) => item !== "text" && item !== "image"))) {
+      throw new Error(`模型 ${ref} 的 input 必须包含 text，可选 image。`);
+    }
+    if (thinkingLevels !== undefined && (!Array.isArray(thinkingLevels) || !thinkingLevels.every(isThinkingLevel))) {
+      throw new Error(`模型 ${ref} 的 thinkingLevels 无效。`);
+    }
+    for (const limit of [contextWindow, maxTokens]) {
+      if (limit !== undefined && (typeof limit !== "number" || !Number.isSafeInteger(limit) || limit <= 0)) {
+        throw new Error(`模型 ${ref} 的 token 上限必须为正整数。`);
+      }
+    }
+    if (typeof contextWindow === "number" && typeof maxTokens === "number" && maxTokens > contextWindow) {
+      throw new Error(`模型 ${ref} 的 maxTokens 超过 contextWindow。`);
+    }
+    models[ref] = {
+      thinkingLevel, name, input: input as ModelOptions["input"],
+      contextWindow: contextWindow as ModelOptions["contextWindow"], maxTokens: maxTokens as ModelOptions["maxTokens"],
+      thinkingLevels: thinkingLevels as ModelOptions["thinkingLevels"],
+    };
   }
   if (!Object.hasOwn(models, value.defaultModel)) {
     throw new Error("defaultModel 必须在 models 中声明。");

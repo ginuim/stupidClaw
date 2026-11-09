@@ -104,10 +104,39 @@
       if (pending.size >= 8 || channel.bufferedAmount > 256 * 1024) throw new Error("远程通道繁忙，请稍后重试");
       return new Promise((resolve, reject) => {
         const id = crypto.randomUUID();
-        const timer = setTimeout(() => { pending.delete(id); reject(new Error("远程请求超时；操作可能已执行，请刷新确认。")); }, 35000);
+        const chunked = url === "/api/tasks" && options.method === "POST" && options.chunked;
+        const send = (message) => channel.send(JSON.stringify({ id, ...message }));
+        const cancel = () => {
+          if (chunked && channel.readyState === "open") {
+            try { send({ type: "request_cancel" }); } catch { /* 通道可能刚断开 */ }
+          }
+        };
+        const timer = setTimeout(() => {
+          pending.delete(id);
+          cancel();
+          reject(new Error("远程请求超时；操作可能已执行，请刷新确认。"));
+        }, chunked ? 90_000 : 35_000);
         pending.set(id, { resolve, reject, timer, body: "" });
-        try { channel.send(JSON.stringify({ id, url, method: options.method || "GET", body: options.body, authorization: options.headers.Authorization })); }
-        catch (error) { clearTimeout(timer); pending.delete(id); reject(error); }
+        async function sendRequest() {
+          const { method = "GET", body } = options;
+          const authorization = options.headers.Authorization;
+          if (!chunked) return send({ url, method, body, authorization });
+          send({ type: "request_start", authorization });
+          for (let offset = 0; offset < body.length; offset += 12_000) {
+            while (pending.has(id) && channel.bufferedAmount > 256 * 1024) {
+              await new Promise((resume) => setTimeout(resume, 15));
+            }
+            if (!pending.has(id)) return;
+            send({ type: "request_chunk", data: body.slice(offset, offset + 12_000) });
+          }
+          send({ type: "request_end" });
+        }
+        void sendRequest().catch((error) => {
+          clearTimeout(timer);
+          pending.delete(id);
+          cancel();
+          reject(error);
+        });
       });
     },
     events(token, onChanged, onState) {

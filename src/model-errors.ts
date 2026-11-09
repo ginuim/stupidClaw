@@ -12,6 +12,7 @@ export const PROVIDER_ENV_KEY_MAP: Record<string, string> = {
   huggingface: "HF_TOKEN",
   ollama: "OLLAMA_BASE_URL",
   deepseek: "DEEPSEEK_API_KEY",
+  mistral: "MISTRAL_API_KEY",
   kimi: "MOONSHOT_API_KEY",
   dashscope: "DASHSCOPE_API_KEY",
   bigmodel: "ZHIPU_API_KEY",

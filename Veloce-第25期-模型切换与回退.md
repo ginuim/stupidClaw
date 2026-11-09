@@ -23,7 +23,7 @@ DEEPSEEK_API_KEY=你的密钥
 {
   "defaultModel": "deepseek:deepseek-flash",
   "models": {
-    "deepseek:deepseek-flash": { "thinkingLevel": "medium" },
+    "deepseek:deepseek-flash": { "thinkingLevel": "high" },
     "ollama:qwen2.5-coder:7b": { "thinkingLevel": "off" }
   },
   "fallback": ["ollama:qwen2.5-coder:7b"]
@@ -33,7 +33,7 @@ DEEPSEEK_API_KEY=你的密钥
 - `models` 的键是 `provider:model_id`。模型 ID 可以带冒号，例如 Ollama 的模型标签。各模型可指定默认 `thinkingLevel`，省略时为 `off`。
 - `defaultModel` 和 `fallback` 项都要在 `models` 里声明。回退项按数组顺序尝试。省略 `fallback` 或设成空数组即可关闭回退。
 - API Key 和 Base URL 沿用各供应商的环境变量。示例里的 Ollama 备用模型需要事先在本机安装。每个内置自定义供应商可以配置多个模型 ID，并共用对应的 Base URL 和密钥。
-- 没有设置 `STUPID_MODELS_FILE` 时，继续使用初始化向导生成的 `STUPID_MODEL` 与可选的 `STUPID_THINKING_LEVEL`。
+- 没有设置 `STUPID_MODELS_FILE` 时，继续使用初始化向导生成的 `STUPID_MODEL` 与可选的 `STUPID_THINKING_LEVEL`。控制台还会展示从云供应商和本地端点发现的模型。参见[第 33 期 · 模型发现与思考档位](./StupidClaw-第33期-供应商与模型发现.md)。
 
 ## 在控制台切换
 

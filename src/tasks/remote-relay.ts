@@ -1,6 +1,6 @@
 import { createServer } from "node:http";
 import { timingSafeEqual, randomUUID } from "node:crypto";
-import fs from "node:fs/promises";
+import { serveConsoleAsset, setConsoleHeaders } from "./console-assets.js";
 import { WebSocket, WebSocketServer } from "ws";
 
 // A single-owner signaling service. Never forwards task commands or results.
@@ -11,17 +11,10 @@ export async function startRemoteRelay(options: { token: string; port: number; h
   const clients = new Map<string, WebSocket>();
   const server = createServer(async (req, res) => {
     const pathname = new URL(req.url ?? "/", "http://localhost").pathname;
-    const assets: Record<string, string> = { "/": "tasks.html", "/tasks": "tasks.html", "/tasks.js": "tasks.js", "/remote.js": "remote.js", "/vendor/marked.js": "vendor/marked.js", "/vendor/purify.js": "vendor/purify.js", "/vendor/highlight.js": "vendor/highlight.js" };
-    res.setHeader("Cache-Control", "no-store");
-    res.setHeader("X-Content-Type-Options", "nosniff");
-    res.setHeader("Referrer-Policy", "no-referrer");
-    res.setHeader("Content-Security-Policy", "default-src 'none'; script-src 'self'; style-src 'unsafe-inline' blob:; img-src 'self' blob: data:; media-src blob:; frame-src 'self' blob:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'");
-    if (req.method !== "GET" || !assets[pathname]) { res.writeHead(404).end(); return; }
+    setConsoleHeaders(res);
     try {
-      let body = await fs.readFile(new URL("../../public/" + assets[pathname], import.meta.url), "utf8");
-      if (assets[pathname] === "tasks.html") body = body.replace('<script src="/tasks.js"', '<script src="/remote.js"></script><script src="/tasks.js"');
-      res.setHeader("Content-Type", pathname.endsWith(".js") ? "text/javascript; charset=utf-8" : "text/html; charset=utf-8");
-      res.end(body);
+      if (req.method === "GET" && await serveConsoleAsset(res, pathname, true)) return;
+      res.writeHead(404).end();
     } catch { res.writeHead(500).end(); }
   });
   const wss = new WebSocketServer({ noServer: true, maxPayload: 128 * 1024 });

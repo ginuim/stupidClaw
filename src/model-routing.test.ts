@@ -26,7 +26,7 @@ test("模型回退沿用会话，下一轮恢复首选，也可手动切换模�
   const file = path.join(directory, "models.json");
   writeFileSync(file, JSON.stringify({
     defaultModel: primary,
-    models: { [primary]: {}, [backup]: { thinkingLevel: "low" }, [local]: {} },
+    models: { [primary]: {}, [backup]: { thinkingLevel: "medium" }, [local]: {} },
     fallback: [backup],
   }));
   const calls: {
@@ -34,11 +34,27 @@ test("模型回退沿用会话，下一轮恢复首选，也可手动切换模�
     messages: { role: string; content: unknown }[];
     tools?: { function: { name: string } }[];
     reasoning_effort?: string;
+    thinking?: { type: string };
   }[] = [];
   let rejectPrimary = true;
+  let rejectCatalog = false;
+  let catalogRequests = 0;
   let steer: Steer | undefined;
   let delivered = 0;
   const mock = createServer(async (req, res) => {
+    if (req.url === "/custom/v1/models") return res.writeHead(404).end();
+    if (req.url === "/v1/models") {
+      catalogRequests++;
+      assert.equal(req.headers.authorization, "Bearer test-key");
+      res.writeHead(rejectCatalog ? 503 : 200, { "content-type": "application/json" });
+      return res.end(JSON.stringify({ data: [
+        { id: "deepseek-flash", name: "Discovered Flash", effort: { supported_levels: ["low", "high", "max"] } },
+        { id: "deepseek-test-new", name: "Discovered Model", input_modalities: ["text", "image"],
+          output_modalities: ["text"], context_window: 128_000, max_output_tokens: 8192,
+          effort: { supported_levels: ["low", "max"] } },
+        { id: "deepseek-test-image", input_modalities: ["text"], output_modalities: ["image"] },
+      ] }));
+    }
     const chunks = [];
     for await (const chunk of req) chunks.push(chunk);
     const body = JSON.parse(Buffer.concat(chunks).toString()) as typeof calls[number];
@@ -77,8 +93,14 @@ test("模型回退沿用会话，下一轮恢复首选，也可手动切换模�
   await new Promise<void>((resolve) => mock.listen(0, "127.0.0.1", resolve));
   t.after(() => { mock.closeAllConnections(); mock.close(); });
   const endpoint = `http://127.0.0.1:${(mock.address() as AddressInfo).port}/v1`;
+  const fetchLocal = globalThis.fetch;
+  t.mock.method(globalThis, "fetch", (input: string | URL | Request, options?: RequestInit) => {
+    const url = new URL(input instanceof Request ? input.url : input);
+    if (url.host !== new URL(endpoint).host) return Promise.reject(new Error("No test fixture"));
+    return fetchLocal(input, options);
+  });
   for (const [name, value] of Object.entries({
-    STUPID_MODELS_FILE: file, STUPID_DATA_DIR: directory, CUSTOM_OPENAI_BASE_URL: endpoint,
+    STUPID_MODELS_FILE: file, STUPID_DATA_DIR: directory, CUSTOM_OPENAI_BASE_URL: endpoint.replace("/v1", "/custom/v1"),
     CUSTOM_OPENAI_API_KEY: "test-key", DEEPSEEK_BASE_URL: endpoint, DEEPSEEK_API_KEY: "test-key",
     STUPID_CODE_MODE: "1",
   })) {
@@ -90,9 +112,14 @@ test("模型回退沿用会话，下一轮恢复首选，也可手动切换模�
     process.env[name] = value;
   }
 
-  const catalog = await getModelCatalog();
+  const [catalog] = await Promise.all([getModelCatalog(), getModelCatalog()]);
   assert.deepEqual(catalog.models.map((item) => item.ref), [primary, backup, local]);
+  assert.deepEqual(catalog.models[1], {
+    ref: backup, name: "Discovered Flash", levels: ["off", "low", "high", "max"], thinkingLevel: "high"
+  });
   assert.deepEqual(catalog.models[2].levels, ["off"]);
+  await getModelCatalog();
+  assert.equal(catalogRequests, 1);
   const progress: ChatProgress[] = [];
   const turn = { chatId: "routing-test", contextKey: "routing-test", strict: true,
     onProgress: (event: ChatProgress) => progress.push(event) };
@@ -102,7 +129,7 @@ test("模型回退沿用会话，下一轮恢复首选，也可手动切换模�
     { type: "model_fallback", from: primary, to: backup }
   ]);
   assert.equal(calls[1].messages.filter((msg) => msg.role === "user").length, 1);
-  assert.equal(calls[1].reasoning_effort, "low");
+  assert.equal(calls[1].reasoning_effort, "high");
 
   rejectPrimary = false;
   assert.equal((await chat({ ...turn, text: "Continue." })).replyText, "reply from primary");
@@ -130,6 +157,39 @@ test("模型回退沿用会话，下一轮恢复首选，也可手动切换模�
   assert.equal(delivered, 2);
   assert.match(JSON.stringify(calls[beforeSteering + 1].messages.at(-1)), /Adjust the active task/);
   assert.equal(JSON.stringify(calls.at(-1)?.messages).match(/Adjust the active task/g)?.length, 2);
+
+  delete process.env.STUPID_MODELS_FILE;
+  const previousDefault = process.env.STUPID_MODEL;
+  process.env.STUPID_MODEL = backup;
+  t.after(() => {
+    if (previousDefault === undefined) delete process.env.STUPID_MODEL;
+    else process.env.STUPID_MODEL = previousDefault;
+  });
+  const discovered = "deepseek:deepseek-test-new";
+  const automatic = await getModelCatalog();
+  const deepseekModels = automatic.models.filter(({ ref }) => ref.startsWith("deepseek:"));
+  assert.deepEqual(deepseekModels.map((model) => model.ref), [backup, discovered]);
+  assert.deepEqual(deepseekModels[1].levels, ["off", "low", "max"]);
+  const discoveryTime = Date.now();
+  rejectCatalog = true;
+  let now = discoveryTime + 23 * 60 * 60 * 1000;
+  const date = t.mock.method(Date, "now", () => now);
+  try {
+    assert.deepEqual((await getModelCatalog()).models, automatic.models);
+    assert.equal(catalogRequests, 1);
+    now = discoveryTime + 24 * 60 * 60 * 1000 + 1000;
+    assert.deepEqual((await getModelCatalog()).models, automatic.models);
+    assert.equal(catalogRequests, 2);
+  } finally {
+    date.mock.restore();
+  }
+  const afterRefresh = await chat({ ...turn, text: "Use discovered model.",
+    modelSelection: { model: discovered, thinkingLevel: "low" } });
+  assert.equal(afterRefresh.replyText, "reply from deepseek-test-new");
+  assert.equal(calls.at(-1)?.reasoning_effort, "low");
+  await chat({ ...turn, text: "Disable thinking.", modelSelection: { model: discovered, thinkingLevel: "off" } });
+  assert.deepEqual(calls.at(-1)?.thinking, { type: "disabled" });
+  assert.equal(calls.at(-1)?.reasoning_effort, undefined);
 
   const abort = new AbortController();
   abort.abort();

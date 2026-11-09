@@ -1,17 +1,15 @@
 import { timingSafeEqual } from "node:crypto";
-import fs from "node:fs/promises";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import path from "node:path";
 import { pipeline } from "node:stream/promises";
 import { WebSocket, WebSocketServer } from "ws";
 import { getModelCatalog } from "../engine.js";
 import { isThinkingLevel, type ModelSelection } from "../model-config.js";
+import { parseAttachments, saveAttachments, TASK_BODY_LIMIT } from "./attachments.js";
+import { serveConsoleAsset, setConsoleHeaders } from "./console-assets.js";
 import { listArtifacts, openArtifact } from "./artifacts.js";
 import { createSystemStats } from "./system-stats.js";
 import type { TaskBoard } from "./task-board.js";
-
-const page = new URL("../../public/tasks.html", import.meta.url);
-const script = new URL("../../public/tasks.js", import.meta.url);
 
 class RequestError extends Error {
   constructor(readonly status: number, message: string) {
@@ -58,7 +56,7 @@ function json(res: ServerResponse, status: number, data: unknown): void {
   res.end(JSON.stringify(data));
 }
 
-async function readTaskText(req: IncomingMessage, textOnly = false): Promise<{ text: string; sessionId?: string; modelSelection?: ModelSelection }> {
+async function readTaskText(req: IncomingMessage, textOnly = false): Promise<{ text: string; sessionId?: string; modelSelection?: ModelSelection; files?: ReturnType<typeof parseAttachments> }> {
   if (!req.headers["content-type"]?.startsWith("application/json")) {
     throw new RequestError(415, "需要 JSON 格式。");
   }
@@ -67,9 +65,9 @@ async function readTaskText(req: IncomingMessage, textOnly = false): Promise<{ t
   // Keep the socket open long enough to send a 413 response.
   for await (const chunk of req.iterator({ destroyOnReturn: false })) {
     size += chunk.length;
-    if (size > 64 * 1024) {
+    if (size > (textOnly ? 64 * 1024 : TASK_BODY_LIMIT)) {
       req.resume();
-      throw new RequestError(413, "任务描述过长。");
+      throw new RequestError(413, "消息体积超出限制。");
     }
     chunks.push(chunk);
   }
@@ -79,18 +77,29 @@ async function readTaskText(req: IncomingMessage, textOnly = false): Promise<{ t
   } catch {
     throw new RequestError(400, "任务格式无效。");
   }
-  const text = (body as { text?: unknown })?.text;
-  if (typeof text !== "string" || !text.trim() || text.trim().length > 12_000) {
-    throw new RequestError(400, "请输入 1 到 12,000 字的任务描述。");
+  const fields = body as { text?: unknown; attachments?: unknown } | null;
+  let files: ReturnType<typeof parseAttachments> = [];
+  if (!textOnly) {
+    try {
+      files = parseAttachments(fields?.attachments);
+    } catch (error) {
+      throw new RequestError(400, (error as Error).message);
+    }
+    if (!files.length && size > 64 * 1024) throw new RequestError(413, "任务描述过长。");
+  }
+  const text = fields?.text;
+  if (typeof text !== "string" || (!text.trim() && !files.length) || text.trim().length > 12_000) {
+    throw new RequestError(400, "请输入 1 到 12,000 字的任务描述，或添加附件。");
   }
   if (textOnly) return { text: text.trim() };
+  const prompt = text.trim() || "请查看附件。";
   const sessionId = (body as { sessionId?: unknown })?.sessionId;
   if (sessionId !== undefined && typeof sessionId !== "string") {
     throw new RequestError(400, "会话格式无效。");
   }
   const { model, thinkingLevel } = body as { model?: unknown; thinkingLevel?: unknown };
   if (model === undefined && thinkingLevel === undefined) {
-    return { text: text.trim(), sessionId: sessionId || undefined };
+    return { text: prompt, files, sessionId: sessionId || undefined };
   }
   if (typeof model !== "string" || (thinkingLevel !== undefined && !isThinkingLevel(thinkingLevel))) {
     throw new RequestError(400, "模型或思考等级无效。");
@@ -100,7 +109,7 @@ async function readTaskText(req: IncomingMessage, textOnly = false): Promise<{ t
   if (!selected || (thinkingLevel !== undefined && !selected.levels.includes(thinkingLevel))) {
     throw new RequestError(400, "所选模型不可用，或不支持该思考等级。");
   }
-  return { text: text.trim(), sessionId: sessionId || undefined, modelSelection: { model, thinkingLevel } };
+  return { text: prompt, files, sessionId: sessionId || undefined, modelSelection: { model, thinkingLevel } };
 }
 
 async function readModelCatalog() {
@@ -127,17 +136,8 @@ export async function startTaskServer(board: TaskBoard, options: {
   async function route(req: IncomingMessage, res: ServerResponse): Promise<void> {
     const url = new URL(req.url ?? "/", "http://localhost");
     const { pathname, searchParams } = url;
-    res.setHeader("Cache-Control", "no-store");
-    res.setHeader("X-Content-Type-Options", "nosniff");
-    res.setHeader("Referrer-Policy", "no-referrer");
-    res.setHeader("Content-Security-Policy", "default-src 'none'; script-src 'self'; style-src 'unsafe-inline' blob:; img-src 'self' blob: data:; media-src blob:; frame-src 'self' blob:; connect-src 'self'; frame-ancestors 'none'; form-action 'none'; base-uri 'none'");
-    if (req.method === "GET" && ["/", "/tasks", "/tasks.js", "/vendor/marked.js", "/vendor/purify.js", "/vendor/highlight.js"].includes(pathname)) {
-      const isScript = pathname.endsWith(".js");
-      const body = await fs.readFile(pathname.startsWith("/vendor/") ? new URL("../../public" + pathname, import.meta.url) : isScript ? script : page);
-      res.writeHead(200, { "Content-Type": isScript ? "text/javascript; charset=utf-8" : "text/html; charset=utf-8" });
-      res.end(body);
-      return;
-    }
+    setConsoleHeaders(res);
+    if (req.method === "GET" && await serveConsoleAsset(res, pathname)) return;
     if (!pathname.startsWith("/api/")) throw new RequestError(404, "找不到页面。");
     if (!authorized(req.headers.authorization?.replace(/^Bearer /, "") ?? "") ||
         !req.headers.authorization?.startsWith("Bearer ")) {
@@ -157,9 +157,16 @@ export async function startTaskServer(board: TaskBoard, options: {
     if (pathname === "/api/tasks") {
       if (req.method === "GET") return json(res, 200, board.list());
       if (req.method === "POST") {
-        const { text, sessionId, modelSelection } = await readTaskText(req);
-        const { task } = board.submit(text, { sessionId, modelSelection });
-        return json(res, 201, { id: task.id, sessionId: task.sessionId });
+        const { text, sessionId, modelSelection, files } = await readTaskText(req);
+        const upload = files?.length ? await saveAttachments(board.workspace, files) : undefined;
+        let submitted;
+        try {
+          submitted = board.submit(text, { sessionId, modelSelection, attachments: upload?.attachments });
+        } catch (error) {
+          await upload?.cleanup();
+          throw error;
+        }
+        return json(res, 201, { id: submitted.task.id, sessionId: submitted.task.sessionId });
       }
     }
     const match = /^\/api\/tasks\/([0-9a-f-]{36})(?:\/(cancel|retry|file|interrupt-tool|steer))?$/.exec(pathname);

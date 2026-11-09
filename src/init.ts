@@ -4,18 +4,13 @@ import fsp from "node:fs/promises";
 import path from "node:path";
 import { confirm, input, password, select } from "@inquirer/prompts";
 import pc from "picocolors";
+import { discoverModelsForInit } from "./provider-discovery.js";
 import { PROVIDERS, type InitProvider, type ProviderValue } from "./init-providers.js";
 import { BUILTIN_PERSONAS } from "./memory/persona-store.js";
 
 type SelectChoice = {
   value: string;
   name: string;
-};
-
-type KeyValidationResult = {
-  ok: boolean;
-  message: string;
-  modelIds?: string[];
 };
 
 const OPENROUTER_CN_AGENT_PRIORITY: string[] = [
@@ -55,16 +50,6 @@ function isCnModelId(id: string): boolean {
 
 function isAgentFriendlyModelId(id: string): boolean {
   return /(coder|reason|r1|thinking|sonnet|gpt-5|gpt-4\.1|o3|gemini-2\.5|auto)/i.test(id);
-}
-
-function validateProviderApiKey(
-  _provider: InitProvider,
-  providerApiKey: string
-): KeyValidationResult {
-  if (!providerApiKey.trim()) {
-    return { ok: false, message: "API Key 为空，请重新输入" };
-  }
-  return { ok: true, message: "" };
 }
 
 function buildOpenRouterChoices(modelIds: string[]): SelectChoice[] {
@@ -135,50 +120,21 @@ function buildStaticModelChoices(provider: InitProvider): SelectChoice[] {
   ];
 }
 
-async function chooseModelByProvider(
-  provider: InitProvider,
-  _providerApiKey: string,
-  preloadedModelIds?: string[]
-): Promise<string> {
-  if (provider.value === "openrouter") {
-    const choices =
-      preloadedModelIds && preloadedModelIds.length > 0
-        ? buildOpenRouterChoices(preloadedModelIds)
-        : buildStaticModelChoices(provider);
-    const label =
-      preloadedModelIds && preloadedModelIds.length > 0
-        ? `选择 OpenRouter 模型（已过滤 ${preloadedModelIds.length} 个可用，国产高性价比优先）`
-        : "选择 OpenRouter 模型（离线推荐）";
-    const selected = await select({ message: label, choices, loop: false });
-    if (selected !== MANUAL_MODEL_VALUE) {
-      return selected;
-    }
-    const customModelId = await input({
-      message: "输入 OpenRouter 的 model_id（例如 deepseek/deepseek-r1）",
-      validate: (v) => v.trim().length > 0 || "不能为空",
-    });
-    return `openrouter:${customModelId.trim()}`;
-  }
-
-  if (provider.isCustom) {
-    const modelId = await input({
-      message: `输入 model_id（例如 gpt-4o、claude-3-5-sonnet-20241022）`,
-      validate: (v) => v.trim().length > 0 || "不能为空",
-    });
-    return `${provider.value}:${modelId.trim()}`;
-  }
-
-  const selected = await select({
-    message: "使用哪个模型？",
-    choices: buildStaticModelChoices(provider),
-    loop: false,
-  });
-  if (selected !== MANUAL_MODEL_VALUE) {
-    return selected;
+async function chooseModelByProvider(provider: InitProvider, apiKey: string, baseUrl?: string): Promise<string> {
+  const discovered = await discoverModelsForInit(provider.value, apiKey, baseUrl);
+  const manual = { value: MANUAL_MODEL_VALUE, name: "手动输入 model_id（高级）" };
+  const choices = discovered.length
+    ? provider.value === "openrouter"
+      ? buildOpenRouterChoices(discovered.map((model) => model.id))
+      : [...discovered.map(({ id, name }) => ({ value: `${provider.value}:${id}`, name: name ?? id })), manual]
+    : buildStaticModelChoices(provider);
+  if (choices.length > 1) {
+    const selected = await select({ message: discovered.length ? "选择模型（供应商目录）" : "选择模型（内置目录）", choices, loop: false });
+    if (selected !== MANUAL_MODEL_VALUE) return selected;
   }
   const customModelId = await input({
     message: `输入 ${provider.value} 的 model_id`,
-    validate: (v) => v.trim().length > 0 || "不能为空",
+    validate: (value) => value.trim().length > 0 || "不能为空",
   });
   return `${provider.value}:${customModelId.trim()}`;
 }
@@ -338,7 +294,7 @@ export async function runInit(destDir: string): Promise<void> {
   // 步骤 3：选择模型
   console.log();
   console.log(pc.dim("步骤 3/5") + pc.bold("  选择模型"));
-  const stupidModel = await chooseModelByProvider(provider, providerApiKeyValue);
+  const stupidModel = await chooseModelByProvider(provider, providerApiKeyValue, customBaseUrl || undefined);
 
   // 步骤 4：Telegram Bot Token（可选，留空则仅用 StupidIM）
   console.log();

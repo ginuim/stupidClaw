@@ -4,6 +4,7 @@ import fs from "node:fs";
 import path from "node:path";
 import dotenv from "dotenv";
 import { startCronScheduler } from "./cron.js";
+import { startProviderDiscovery } from "./provider-discovery.js";
 import { chat } from "./engine.js";
 import { isHistoryEmpty } from "./memory/history-store.js";
 import {
@@ -191,6 +192,7 @@ async function main(): Promise<void> {
     }
     board = new TaskBoard(resolveSafePath("tasks"), resolveSafePath("workspace"), chat);
     await startTaskServer(board, { host, port, token: process.env.STUPID_TASK_TOKEN });
+    startProviderDiscovery();
     if (process.env.STUPID_RELAY_URL) {
       const { startRemoteHost } = await import("./tasks/remote-host.js");
       startRemoteHost({ url: process.env.STUPID_RELAY_URL, token: process.env.STUPID_TASK_TOKEN,
