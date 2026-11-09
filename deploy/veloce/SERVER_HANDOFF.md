@@ -9,17 +9,18 @@ relay 提供网页和鉴权 WebSocket 信令，任务在用户本机执行。当
 ## 本地已准备
 
 - scripts/package-relay.sh：构建并生成 dist/deploy/veloce-relay.tar.gz。
+- scripts/install-relay-dependencies.sh：在独立暂存目录中限制内存安装生产依赖。
 - deploy/veloce/veloce-relay.service：systemd 常驻服务。
 - deploy/veloce/nginx.conf：独立域名 HTTPS + WebSocket 反代模板。
 - deploy/veloce/relay.env.example：服务器变量模板，不含真实密钥。
 
-部署包可由用户上传，服务器不必获取私有 GitHub 权限。另一种方式是在服务器使用已有授权 clone 仓库并 pnpm install --frozen-lockfile && pnpm build。不要把 GitHub token 写进 URL 或交接记录。
+部署包可由用户上传，服务器不必获取私有 GitHub 权限。建议在开发机完成构建并上传部署包，避免服务器运行完整构建。不要把 GitHub token 写进 URL 或交接记录。
 
 ## 服务器执行步骤
 
 1. 只读检查：发行版、现有站点、Nginx include 目录、80/443/8790 端口占用、证书管理方式、Node/pnpm 版本。保留现有 Nginx 配置备份。若实际使用宝塔/Caddy/Docker，按现有管理方式适配，不要另起服务抢占 80/443。
 2. Node 至少 22.19.0（当前依赖要求）；建议使用系统级 Node，确认 `command -v node`，若不是 /usr/bin/node，修改 unit 的 ExecStart。安装与锁文件兼容的 pnpm。
-3. 创建专用系统用户 veloce（禁止登录）、目录 /opt/veloce。已有部署先保存上一版完整目录（含 node_modules）用于回滚。将包解压至 /opt/veloce，不覆盖 /etc/veloce。构建产物是本机生成的 JS；在服务器执行 `pnpm install --prod --frozen-lockfile`，安装服务器平台依赖。此目录由 root 管理，veloce 用户只需读取。
+3. 创建专用系统用户 veloce（禁止登录）、目录 /opt/veloce。已有部署先保存上一版完整目录（含 node_modules）用于回滚。将包解压至独立的暂存目录，不覆盖 /etc/veloce 和运行中的 /opt/veloce。在服务器运行 `sudo bash scripts/install-relay-dependencies.sh /opt/veloce-stage`，脚本通过 systemd 将整个安装进程组限制在 128 MiB，Node 堆限制为 64 MiB，下载和子进程并发均为 1，最长运行 10 分钟。脚本随部署包一起提供。安装失败或触及限制时保留运行中的服务和暂存目录，检查 systemd 日志后调整限制再重试。安装成功并验证后备份旧目录、切换目录并重启服务。此目录由 root 管理，veloce 用户只需读取。
 4. 创建 /etc/veloce（root:root 0700），复制 relay.env.example 为 /etc/veloce/relay.env，权限 0600。配置 STUPID_RELAY_USERS_FILE=/var/lib/veloce/relay-users.json，用 relay-user 命令创建用户及实例权限；按第 23 期教程以 veloce 用户创建文件并确保服务可读取。用 `openssl rand -hex 32` 分别生成各实例密钥，将映射写入单行 JSON STUPID_RELAY_INSTANCES（参见模板），勿回传完整密钥到日志/聊天。STUPID_ICE_SERVERS 初期可为 []，但不代表跨网络可用。systemd 读取环境文件，不需要 shell source。
 5. 复制 service 到 /etc/systemd/system/veloce-relay.service；执行 `systemd-analyze verify /etc/systemd/system/veloce-relay.service`、`systemctl daemon-reload`、`systemctl enable --now veloce-relay`。用 `systemctl status veloce-relay` 和 `journalctl -u veloce-relay -n 50 --no-pager` 排错。`curl -sS -D - -o /dev/null http://127.0.0.1:8790/` 应返回 `302` 并跳转到 `/login`，`/login` 应返回登录页 HTML。确认仅监听 127.0.0.1:8790，公网不开放此端口。
 6. 用户负责 DNS：veloce.reaidea.com 的 A 指向当前 VPS 公网 IPv4；有 AAAA 才能保留有效 IPv6。初期建议 DNS only。确认解析后配置该域名独立 HTTP server，仅监听 80，webroot /var/www/letsencrypt 提供 /.well-known/acme-challenge/；不要提前启用引用不存在证书的完整模板。测试 nginx -t 后 reload。
