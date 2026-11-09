@@ -8,6 +8,7 @@ import { WebSocket } from "ws";
 import { RTCPeerConnection } from "werift";
 import { startRemoteRelay } from "./remote-relay.js";
 import { startRemoteHost } from "./remote-host.js";
+import { celestoDesktopConfig, createCelestoBashTool } from "../celesto.js";
 import { startTaskServer } from "./server.js";
 import { TaskBoard } from "./task-board.js";
 
@@ -39,6 +40,23 @@ test("公网信令鉴权、页面与真实 DataChannel 任务闭环", { timeout:
     if (previousModelsFile === undefined) delete process.env.STUPID_MODELS_FILE;
     else process.env.STUPID_MODELS_FILE = previousModelsFile;
   });
+  const desktopImage = Buffer.from([0xff, 0xd8, 1, 2, 3, 0xff, 0xd9]);
+  const desktopCli = path.join(directory, "celesto");
+  await fs.writeFile(desktopCli, `#!/bin/sh\nprintf '%s' '{"data":{"vm":{"status":"running","ssh_port":2200}}}'\n`, { mode: 0o700 });
+  await fs.writeFile(path.join(directory, "ssh"), "#!/bin/sh\nprintf '\\377\\330\\001\\002\\003\\377\\331'\n", { mode: 0o700 });
+  const restoreDesktopEnv = Object.entries({
+    STUPID_CELESTO_DESKTOP: "test-desktop",
+    STUPID_CELESTO_CLI: desktopCli,
+    PATH: directory + path.delimiter + process.env.PATH
+  }).map(([key, value]) => {
+    const previous = process.env[key];
+    process.env[key] = value;
+    return () => {
+      if (previous === undefined) delete process.env[key];
+      else process.env[key] = previous;
+    };
+  });
+  t.after(() => restoreDesktopEnv.forEach((restore) => restore()));
   const local = await startTaskServer(board, { host: "127.0.0.1", port: 0, token });
   const relay = await startRemoteRelay({ port: 0, token, username: "owner", password: "relay-password-for-tests" });
   const port = (relay.address() as any).port;
@@ -99,8 +117,8 @@ test("公网信令鉴权、页面与真实 DataChannel 任务闭环", { timeout:
       if (error) throw new Error(error.error);
       if (events.some((e) => e.id === id && e.type === "end")) {
         const response = events.find((e) => e.id === id && e.type === "response");
-        return { status: response.status, headers: response.headers,
-          body: Buffer.from(events.filter((e) => e.id === id && e.type === "chunk").map((e) => e.data).join(""), "base64").toString() };
+        const bytes = Buffer.from(events.filter((e) => e.id === id && e.type === "chunk").map((e) => e.data).join(""), "base64");
+        return { status: response.status, headers: response.headers, body: bytes.toString(), bytes };
       }
       await new Promise((r) => setTimeout(r, 10));
     }
@@ -108,6 +126,27 @@ test("公网信令鉴权、页面与真实 DataChannel 任务闭环", { timeout:
   }
   assert.equal((await request("/api/tasks", "GET", undefined, "Bearer wrong")).status, 401);
   assert.equal((await request("/api/tasks/models", "GET", undefined, "Bearer wrong")).status, 401);
+  assert.equal((await request("/api/desktop/frame", "GET", undefined, "Bearer wrong")).status, 401);
+  assert.deepEqual(JSON.parse((await request("/api/desktop")).body), { enabled: true });
+  assert.deepEqual(JSON.parse((await request("/api/system?desktop=1")).body), { enabled: true, control: true });
+  const control = (body: object, key = `Bearer ${token}`) => request("/api/desktop/control", "POST", JSON.stringify(body), key);
+  assert.equal((await control({ action: "acquire" }, "Bearer wrong")).status, 401);
+  const acquired = await control({ action: "acquire" });
+  assert.equal(acquired.status, 200);
+  const { lease } = JSON.parse(acquired.body);
+  const desktopBash = createCelestoBashTool(workspace, celestoDesktopConfig()!);
+  await assert.rejects(desktopBash.execute("test", { command: "true" }, undefined, undefined, {} as never), /正在接管/);
+  assert.equal((await control({ action: "acquire" })).status, 409);
+  assert.equal((await control({ action: "input", lease: "wrong", events: [{ type: "key", key: "Return" }] })).status, 409);
+  assert.equal((await control({ action: "input", lease, events: [{ type: "key", key: "a;whoami" }] })).status, 400);
+  assert.equal((await control({ action: "input", lease, events: [{ type: "click", x: 5000, y: 5000, button: 1 }] })).status, 200);
+  assert.equal((await control({ action: "release", lease })).status, 200);
+  assert.equal((await control({ action: "renew", lease })).status, 409);
+  const frame = await request("/api/desktop/frame");
+  assert.equal(frame.status, 200);
+  assert.equal(frame.headers["content-type"], "image/jpeg");
+  assert.equal(frame.headers["cache-control"], "no-store");
+  assert.deepEqual(frame.bytes, desktopImage);
   const models = await request("/api/tasks/models");
   assert.equal(models.status, 200);
   assert.equal(JSON.parse(models.body).defaultModel, "ollama:rpc-test");

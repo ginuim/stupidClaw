@@ -385,6 +385,325 @@ async function request(url, options) {
   return response;
 }
 
+const compactDesktopDock = matchMedia("(max-width: 720px)");
+let desktopPreviewGeneration = 0;
+let desktopPreviewTimer;
+let desktopPreviewUrl;
+let desktopFramePending = false;
+
+function setDesktopAvailability(enabled, message) {
+  $("desktopBtn").hidden = !enabled;
+  $("desktopDock").hidden = !enabled;
+  $("desktopCardBtn").hidden = !enabled;
+  $("desktopCardBadge").textContent = enabled ? "只读预览" : message;
+  $("desktopCardNote").textContent = enabled
+    ? "点击查看桌面，展开后约每两秒刷新一帧。"
+    : message === "暂时无法检测"
+      ? "暂时无法确认桌面状态，重新连接后可再试。"
+      : "桌面预览仅在启用了 Celesto 的实例上可用。";
+  if (enabled) scheduleDesktopFrame();
+}
+
+function resetDesktopPreview() {
+  desktopPreviewGeneration += 1;
+  clearTimeout(desktopPreviewTimer);
+  desktopFramePending = false;
+  if (desktopPreviewUrl) URL.revokeObjectURL(desktopPreviewUrl);
+  desktopPreviewUrl = undefined;
+  for (const id of ["desktopDockImage", "desktopPreviewImage"]) {
+    $(id).removeAttribute("src");
+    $(id).hidden = true;
+  }
+}
+
+function shouldRefreshDesktop() {
+  return !$("desktopDock").hidden && !document.hidden &&
+    ($("desktopPreview").open || !compactDesktopDock.matches);
+}
+
+function scheduleDesktopFrame(delay = 0) {
+  clearTimeout(desktopPreviewTimer);
+  if (!desktopFramePending && shouldRefreshDesktop()) {
+    desktopPreviewTimer = setTimeout(refreshDesktopFrame, delay);
+  }
+}
+
+async function refreshDesktopFrame() {
+  if (!shouldRefreshDesktop() || desktopFramePending) return;
+  const generation = desktopPreviewGeneration;
+  desktopFramePending = true;
+  try {
+    const frame = await request("/api/desktop/frame").then((response) => response.blob());
+    if (generation !== desktopPreviewGeneration || !shouldRefreshDesktop()) return;
+    if (desktopPreviewUrl) URL.revokeObjectURL(desktopPreviewUrl);
+    desktopPreviewUrl = URL.createObjectURL(frame);
+    for (const id of ["desktopDockImage", "desktopPreviewImage"]) {
+      $(id).src = desktopPreviewUrl;
+      $(id).hidden = false;
+    }
+    $("desktopPreviewStatus").textContent = "更新于 " + new Date().toLocaleTimeString();
+    $("desktopPreviewStatus").title = $("desktopPreviewStatus").textContent;
+  } catch (error) {
+    if (generation !== desktopPreviewGeneration) return;
+    $("desktopPreviewStatus").textContent = error.message || "暂时无法获取桌面画面。";
+    $("desktopPreviewStatus").title = $("desktopPreviewStatus").textContent;
+  } finally {
+    if (generation === desktopPreviewGeneration) {
+      desktopFramePending = false;
+      scheduleDesktopFrame(desktopLease ? 650 : $("desktopPreview").open ? 2000 : 8000);
+    }
+  }
+}
+
+function openDesktopPreview() {
+  const dialog = $("desktopPreview");
+  if ($("desktopDock").hidden || dialog.open) return;
+  if (!desktopPreviewUrl) $("desktopPreviewStatus").textContent = "正在获取桌面画面…";
+  dialog.showModal();
+  scheduleDesktopFrame();
+}
+
+let desktopLease;
+let desktopControlVersion = 0;
+let desktopHeartbeat;
+let desktopInputQueue = [];
+let desktopInputPending = false;
+let desktopPointer;
+let desktopClick;
+let desktopClickTimer;
+let desktopMaintenancePending = false;
+
+function desktopControl(body, token = state.token) {
+  return request("/api/desktop/control", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Authorization: "Bearer " + token },
+    body: JSON.stringify(body)
+  }).then((response) => response.json());
+}
+
+function setDesktopControlStatus(message) {
+  $("desktopControlStatus").textContent = message;
+  $("desktopControlStatus").title = message;
+  $("desktopControlStatus").hidden = !message;
+}
+
+async function runDesktopMaintenance(button) {
+  $("desktopTools").open = false;
+  if (desktopMaintenancePending || desktopInputPending) {
+    setDesktopControlStatus("请等待当前桌面操作完成。");
+    return;
+  }
+  const action = button.dataset.desktopMaintenance;
+  if (!window.confirm(action === "restart-browser"
+    ? "重启 Chromium 会关闭并重新打开浏览器。请先保存页面中尚未提交的内容。"
+    : "重启窗口管理器可能短暂影响窗口操作。确定继续吗？")) return;
+
+  flushDesktopClick();
+  if (desktopInputPending) {
+    setDesktopControlStatus("请等待当前桌面操作完成。");
+    return;
+  }
+  desktopMaintenancePending = true;
+  const version = desktopPreviewGeneration;
+  const buttons = document.querySelectorAll("[data-desktop-maintenance]");
+  buttons.forEach((item) => { item.disabled = true; });
+  setDesktopControlStatus("正在执行：" + button.textContent);
+  try {
+    await desktopControl({ action, lease: desktopLease });
+    if (version !== desktopPreviewGeneration || !$("desktopPreview").open) return;
+    setDesktopControlStatus(button.textContent + "完成。");
+    scheduleDesktopFrame();
+  } catch (error) {
+    if (version === desktopPreviewGeneration && $("desktopPreview").open) setDesktopControlStatus(error.message);
+  } finally {
+    desktopMaintenancePending = false;
+    buttons.forEach((item) => { item.disabled = false; });
+  }
+}
+
+function releaseDesktopControl(message = "") {
+  desktopControlVersion += 1;
+  const current = desktopLease;
+  desktopLease = undefined;
+  clearInterval(desktopHeartbeat);
+  clearTimeout(desktopClickTimer);
+  desktopClick = undefined;
+  desktopInputQueue = [];
+  desktopInputPending = false;
+  desktopPointer = undefined;
+  delete $("desktopPreviewImage").dataset.controlling;
+  $("desktopPreviewTitle").textContent = "Agent 桌面 · 只读预览";
+  $("desktopControlBtn").textContent = "接管键鼠";
+  $("desktopControlBtn").disabled = false;
+  setDesktopControlStatus(message);
+  if (current) void desktopControl({ action: "release", lease: current }, state.token).catch(() => {});
+}
+
+async function toggleDesktopControl() {
+  if (desktopLease) {
+    releaseDesktopControl("已交还桌面。");
+    return;
+  }
+  const version = ++desktopControlVersion;
+  const token = state.token;
+  const button = $("desktopControlBtn");
+  button.disabled = true;
+  setDesktopControlStatus("正在申请接管…");
+  try {
+    const { lease } = await desktopControl({ action: "acquire" }, token);
+    if (version !== desktopControlVersion || !$("desktopPreview").open || document.hidden) {
+      await desktopControl({ action: "release", lease }, token).catch(() => {});
+      return;
+    }
+    desktopLease = lease;
+    $("desktopPreviewTitle").textContent = "Agent 桌面 · 你正在控制";
+    button.textContent = "交还控制";
+    $("desktopPreviewImage").dataset.controlling = "true";
+    $("desktopPreviewImage").focus();
+    setDesktopControlStatus("点击画面操作 · Shift + Esc 交还");
+    scheduleDesktopFrame();
+    desktopHeartbeat = setInterval(() => {
+      void desktopControl({ action: "renew", lease }, token).catch((error) => {
+        if (version === desktopControlVersion) releaseDesktopControl(error.message);
+      });
+    }, 5000);
+  } catch (error) {
+    if (version === desktopControlVersion) setDesktopControlStatus(error.message);
+  } finally {
+    if (version === desktopControlVersion) button.disabled = false;
+  }
+}
+
+function queueDesktopInput(event) {
+  if (!desktopLease || desktopMaintenancePending || desktopInputQueue.length >= 64) return;
+  desktopInputQueue.push(event);
+  void sendDesktopInput();
+}
+
+async function sendDesktopInput() {
+  if (!desktopLease || desktopInputPending || !desktopInputQueue.length) return;
+  const version = desktopControlVersion;
+  desktopInputPending = true;
+  try {
+    await desktopControl({ action: "input", lease: desktopLease, events: desktopInputQueue.splice(0, 16) });
+    if (version === desktopControlVersion) scheduleDesktopFrame();
+  } catch (error) {
+    if (version === desktopControlVersion) releaseDesktopControl(error.message);
+  } finally {
+    if (version === desktopControlVersion) {
+      desktopInputPending = false;
+      void sendDesktopInput();
+    }
+  }
+}
+
+function flushDesktopClick() {
+  clearTimeout(desktopClickTimer);
+  const click = desktopClick;
+  desktopClick = undefined;
+  if (click) queueDesktopInput(click);
+}
+
+function desktopClickAt(point, button) {
+  const click = { type: "click", ...point, button };
+  if (button === 1 && desktopClick && Math.hypot(point.x - desktopClick.x, point.y - desktopClick.y) < 150) {
+    clearTimeout(desktopClickTimer);
+    desktopClick = undefined;
+    queueDesktopInput({ ...click, count: 2 });
+    return;
+  }
+  flushDesktopClick();
+  if (button !== 1) {
+    queueDesktopInput(click);
+    return;
+  }
+  desktopClick = click;
+  desktopClickTimer = setTimeout(flushDesktopClick, 260);
+}
+
+function desktopPoint(event) {
+  const image = $("desktopPreviewImage");
+  const rect = image.getBoundingClientRect();
+  const scale = Math.min(rect.width / image.naturalWidth, rect.height / image.naturalHeight);
+  const width = image.naturalWidth * scale;
+  const height = image.naturalHeight * scale;
+  const normalize = (offset, size) => Math.round(10000 * Math.max(0, Math.min(1, offset / size)));
+  return {
+    x: normalize(event.clientX - rect.left - (rect.width - width) / 2, width),
+    y: normalize(event.clientY - rect.top - (rect.height - height) / 2, height)
+  };
+}
+
+const desktopKeys = {
+  Enter: "Return", Backspace: "BackSpace", Tab: "Tab", Escape: "Escape", Delete: "Delete", Insert: "Insert",
+  Home: "Home", End: "End", ArrowLeft: "Left", ArrowRight: "Right", ArrowUp: "Up", ArrowDown: "Down",
+  PageUp: "Page_Up", PageDown: "Page_Down", " ": "space"
+};
+
+function bindDesktopInput() {
+  const image = $("desktopPreviewImage");
+  $("desktopControlBtn").addEventListener("click", toggleDesktopControl);
+  $("desktopRefreshBtn").addEventListener("click", () => {
+    $("desktopTools").open = false;
+    scheduleDesktopFrame();
+  });
+  document.querySelectorAll("[data-desktop-maintenance]").forEach((button) => {
+    button.addEventListener("click", () => void runDesktopMaintenance(button));
+  });
+  image.addEventListener("contextmenu", (event) => {
+    if (desktopLease) event.preventDefault();
+  });
+  image.addEventListener("pointerdown", (event) => {
+    if (!desktopLease || event.button > 2 || !image.naturalWidth || desktopPointer) return;
+    event.preventDefault();
+    image.focus();
+    image.setPointerCapture(event.pointerId);
+    desktopPointer = { id: event.pointerId, button: [1, 2, 3][event.button], point: desktopPoint(event),
+      clientX: event.clientX, clientY: event.clientY };
+  });
+  image.addEventListener("pointercancel", (event) => {
+    if (desktopPointer?.id === event.pointerId) desktopPointer = undefined;
+  });
+  image.addEventListener("pointerup", (event) => {
+    if (!desktopLease || desktopPointer?.id !== event.pointerId) return;
+    const start = desktopPointer;
+    desktopPointer = undefined;
+    const end = desktopPoint(event);
+    if (start.button === 1 && Math.hypot(event.clientX - start.clientX, event.clientY - start.clientY) > 5) {
+      flushDesktopClick();
+      queueDesktopInput({ type: "drag", ...start.point, endX: end.x, endY: end.y });
+    } else {
+      desktopClickAt(end, start.button);
+    }
+  });
+  image.addEventListener("wheel", (event) => {
+    if (!desktopLease || !image.naturalWidth || !event.deltaY) return;
+    event.preventDefault();
+    flushDesktopClick();
+    queueDesktopInput({ type: "scroll", ...desktopPoint(event), steps: Math.sign(event.deltaY) * 2 });
+  }, { passive: false });
+  image.addEventListener("keydown", (event) => {
+    if (!desktopLease) return;
+    if (event.key === "Escape" && event.shiftKey) {
+      event.preventDefault();
+      event.stopPropagation();
+      releaseDesktopControl("已交还桌面。");
+      $("desktopControlBtn").focus();
+      return;
+    }
+    const character = Array.from(event.key);
+    const key = desktopKeys[event.key] || (/^(?:[a-zA-Z0-9]|F(?:[1-9]|1[0-2]))$/.test(event.key)
+      ? event.key : character.length === 1 ? "U" + event.key.codePointAt(0).toString(16).padStart(4, "0") : "");
+    if (!key) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const modifiers = [event.ctrlKey && "ctrl", event.altKey && "alt", event.metaKey && "super",
+      event.shiftKey && (character.length !== 1 || event.ctrlKey || event.altKey || event.metaKey) && "shift"];
+    flushDesktopClick();
+    queueDesktopInput({ type: "key", key: [...modifiers.filter(Boolean), key].join("+") });
+  });
+}
+
 function apiSessions() {
   return request("/api/sessions").then((response) => response.json());
 }
@@ -733,6 +1052,19 @@ async function enter(value) {
     renderAll();
     connectEvents();
     void loadModelCatalog(version);
+    void request("/api/system?desktop=1").then((response) => response.json()).then(({ enabled, control }) => {
+      if (version === state.enterVersion) {
+        setDesktopAvailability(enabled === true, "当前实例未配置");
+        $("desktopControlBtn").hidden = enabled !== true || control !== true;
+        document.querySelectorAll("[data-desktop-maintenance]").forEach((button) => {
+          button.hidden = enabled !== true || control !== true;
+        });
+      }
+    }).catch((error) => {
+      if (version === state.enterVersion) {
+        setDesktopAvailability(false, error.status === 404 ? "当前实例未配置" : "暂时无法检测");
+      }
+    });
     startTick();
     await refresh({ list: false, detail: Boolean(state.selectedId) });
     focusComposer(false);
@@ -768,6 +1100,13 @@ function disconnect(message) {
   state.refreshVersion += 1;
   stopTick();
   if (state.viewerOpen) closeViewer();
+  releaseDesktopControl();
+  $("desktopPreview").close();
+  resetDesktopPreview();
+  $("desktopControlBtn").hidden = true;
+  document.querySelectorAll("[data-desktop-maintenance]").forEach((button) => { button.hidden = true; });
+  setDesktopAvailability(false, "正在检查");
+  $("desktopCardNote").textContent = "正在检查此实例的桌面预览能力。";
   state.token = "";
   state.sessions = [];
   state.tasks = [];
@@ -2078,7 +2417,8 @@ function renderFileList(kind) {
     const badge = make("span", "file-type", fileExt(file.path));
     const metaWrap = make("span", "file-meta");
     metaWrap.appendChild(make("span", "file-name", file.path.split("/").pop() || file.path));
-    metaWrap.appendChild(make("span", "file-sub", file.sessionTitle + " · " + file.taskTitle + " · " + fileFolder(file.path) + " · " + formatSize(file.size)));
+    metaWrap.appendChild(make("span", "file-sub", formatSize(file.size) + " · " + fileFolder(file.path)));
+    button.title = file.path;
     button.append(badge, metaWrap);
     button.addEventListener("click", () => selectFile(kind, fileKey(file)));
     item.appendChild(button);
@@ -2199,12 +2539,18 @@ function renderMarkdownPreview(kind, file, surface) {
   if (previewPending(kind, file, "text", surface)) return;
   const { data } = previewData(kind, file, "text");
   const rendered = previewRefs(kind, surface).rendered;
+  const content = renderMarkdown(data || "", file);
+  for (const table of content.querySelectorAll("table")) {
+    const scroll = make("div", "preview-table-scroll");
+    table.replaceWith(scroll);
+    scroll.appendChild(table);
+  }
   if (surface === "viewer") {
     const documentBody = make("div", "viewer-document");
-    documentBody.appendChild(renderMarkdown(data || "", file));
+    documentBody.appendChild(content);
     rendered.replaceChildren(documentBody);
   } else {
-    rendered.replaceChildren(renderMarkdown(data || "", file));
+    rendered.replaceChildren(content);
   }
   showPreviewStage(kind, "rendered", surface);
 }
@@ -2309,7 +2655,7 @@ function renderPreviewArea(kind) {
   title.textContent = file.path.split("/").pop() || file.path;
   title.title = file.path;
   meta.textContent = formatSize(file.size);
-  meta.title = file.sessionTitle + " · " + file.taskTitle + " · " + file.path;
+  meta.title = file.path;
   download.hidden = false;
   download.onclick = () => { void downloadFile(file); };
   const multiple = files.length > 1;
@@ -2389,7 +2735,7 @@ function renderViewer() {
   if (!imageMode) state.viewerImageActual = false;
   $("viewerTitle").textContent = file.path.split("/").pop() || file.path;
   $("viewerMeta").textContent = formatSize(file.size);
-  $("viewerMeta").title = file.sessionTitle + " · " + file.taskTitle + " · " + file.path;
+  $("viewerMeta").title = file.path;
   $("viewerIndex").textContent = files.length > 1 ? (index + 1) + " / " + files.length : "";
   $("viewerPrevBtn").hidden = files.length < 2;
   $("viewerNextBtn").hidden = files.length < 2;
@@ -3253,6 +3599,21 @@ function bindEvents() {
     button.addEventListener("keydown", handleBrandKeydown);
   });
 
+  document.querySelectorAll("[data-open-desktop]").forEach((button) => {
+    button.addEventListener("click", openDesktopPreview);
+  });
+  bindDesktopInput();
+  $("desktopPreview").addEventListener("close", () => {
+    releaseDesktopControl();
+    $("desktopTools").open = false;
+    scheduleDesktopFrame(8000);
+  });
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden) releaseDesktopControl();
+    scheduleDesktopFrame();
+  });
+  window.addEventListener("pagehide", () => releaseDesktopControl());
+  compactDesktopDock.addEventListener("change", () => scheduleDesktopFrame());
   $("sysBtn").addEventListener("click", toggleSystem);
   $("sysRefreshBtn").addEventListener("click", () => { void pollSystem(); });
   document.addEventListener("click", (event) => {

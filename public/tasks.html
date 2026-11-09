@@ -1224,9 +1224,6 @@
     .seg-tab[aria-selected="true"] { background: var(--bg-panel); color: var(--text); box-shadow: 0 1px 2px rgba(24, 24, 27, 0.09); }
     .seg-tab[aria-selected="true"] .icon { color: var(--accent); }
     .seg-count { font: 9.5px var(--font-mono); color: var(--text-3); background: var(--bg-subtle); border-radius: 99px; padding: 0 4px; line-height: 14px; }
-    .ws-actions { display: flex; align-items: center; gap: 4px; flex: 0 0 auto; }
-    .ws-actions .icon-btn { min-height: 30px; font-size: 10.5px; }
-    .ws-actions .icon-btn[aria-disabled="true"] { opacity: 0.7; }
 
     .ws-body { flex: 1; min-height: 0; display: flex; overflow: hidden; }
     .panel { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
@@ -1346,35 +1343,65 @@
     .tool-line .tool-count { margin-left: auto; font: 9.5px var(--font-mono); color: var(--text-3); white-space: nowrap; }
     .mini-bar { width: 46px; height: 3px; border-radius: 99px; background: var(--bg-subtle); overflow: hidden; flex: 0 0 auto; }
     .mini-bar i { display: block; height: 100%; background: var(--accent); }
-    .channel-card { border-style: dashed; box-shadow: none; background: var(--bg-subtle); }
-    .channel-card .tag {
-      display: inline-flex; align-items: center; padding: 1px 6px; border-radius: 99px;
-      background: var(--bg-panel); border: 1px solid var(--border); color: var(--text-3);
-      font: 500 9.5px var(--font-mono);
+    .desktop-card .card-head { flex-wrap: wrap; }
+    .desktop-card p { margin: 8px 0 0; font-size: 12px; color: var(--text-3); }
+    .desktop-dock {
+      position: fixed;
+      z-index: 8;
+      right: max(16px, env(safe-area-inset-right));
+      bottom: max(112px, calc(env(safe-area-inset-bottom) + 96px));
+      width: 156px;
+      overflow: hidden;
+      padding: 0;
+      color: var(--text);
+      background: var(--bg-elevated);
+      border: 1px solid var(--border-strong);
+      border-radius: 14px;
+      box-shadow: var(--shadow-float);
+      cursor: pointer;
+      text-align: left;
     }
-    .channel-row { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; margin-top: 9px; }
-    .channel-row select {
-      min-height: 32px;
-      padding: 4px 8px;
-      border: 1px solid var(--border);
-      border-radius: 8px;
+    .desktop-dock:hover { border-color: var(--text-3); }
+    .desktop-dock:focus-visible { outline: 2px solid currentColor; outline-offset: 3px; }
+    .desktop-dock-frame { display: grid; place-items: center; aspect-ratio: 16 / 9; background: var(--bg-subtle); }
+    .desktop-dock-frame > * { grid-area: 1 / 1; }
+    .desktop-dock-frame img { display: block; width: 100%; height: 100%; object-fit: contain; }
+    .desktop-dock-label { display: flex; align-items: center; gap: 7px; padding: 9px 10px; font-size: 12px; }
+    .desktop-dock-label .icon:last-child { margin-left: auto; }
+    .desktop-preview {
+      box-sizing: border-box;
+      width: min(960px, 94vw);
+      max-width: 94vw;
+      max-height: 90dvh;
+      padding: 14px;
       background: var(--bg-panel);
-      color: var(--text-2);
-      font-size: 10.5px;
-    }
-    .channel-row .btn-ghost {
-      min-height: 32px;
-      padding: 4px 10px;
+      color: var(--text);
       border: 1px solid var(--border);
-      border-radius: 8px;
-      background: var(--bg-panel);
-      color: var(--text-2);
-      font-size: 10.5px;
-      display: inline-flex;
-      align-items: center;
-      gap: 5px;
+      border-radius: 14px;
     }
-    .channel-note { margin: 8px 0 0; font-size: 10.5px; line-height: 1.6; color: var(--text-3); }
+    .desktop-preview::backdrop { background: rgb(0 0 0 / 48%); }
+    .desktop-preview form { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+    .desktop-preview form > strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .desktop-preview-actions { display: flex; align-items: center; flex: 0 0 auto; gap: 8px; }
+    .desktop-preview-actions .btn-ghost { white-space: nowrap; min-height: 34px; }
+    .desktop-preview img[data-controlling="true"] { cursor: crosshair; touch-action: none; user-select: none; }
+    .desktop-preview img:focus-visible { outline: 2px solid var(--text); outline-offset: 3px; }
+    .desktop-status-line { display: flex; align-items: baseline; gap: 10px; min-width: 0; margin: 4px 0 10px; font-size: 12px; color: var(--text-3); white-space: nowrap; }
+    .desktop-status-line > span { overflow: hidden; text-overflow: ellipsis; }
+    .desktop-status-line > span:first-child:not(:only-child) { flex: 0 0 auto; max-width: 48%; }
+    .desktop-status-line > span:last-child { color: var(--text-2); }
+    .desktop-tools { position: relative; }
+    .desktop-tools summary { cursor: pointer; white-space: nowrap; }
+    .desktop-tools-panel { position: absolute; right: 0; top: calc(100% + 5px); z-index: 1; display: grid; min-width: 160px; padding: 4px; border: 1px solid var(--border); border-radius: 10px; background: var(--bg-elevated); box-shadow: var(--shadow-float); }
+    .desktop-tools-panel button { padding: 8px; border: 0; border-radius: 6px; color: var(--text); background: transparent; text-align: left; white-space: nowrap; cursor: pointer; }
+    .desktop-tools-panel button:hover, .desktop-tools-panel button:focus-visible { background: var(--bg-subtle); }
+    .desktop-tools-panel button:disabled { opacity: 0.5; cursor: default; }
+    .desktop-preview img { display: block; width: 100%; max-height: 70dvh; object-fit: contain; background: var(--bg-subtle); border-radius: 8px; }
+    @media (max-width: 720px) {
+      .desktop-dock { width: auto; border-radius: 999px; }
+      .desktop-dock-frame { display: none; }
+      .desktop-dock-label { min-height: 44px; padding: 0 12px; }
+    }
 
     /* ========== artifacts & files split ========== */
     .split { flex: 1; min-height: 0; display: flex; overflow: hidden; }
@@ -1499,6 +1526,28 @@
     .preview-rendered ul, .preview-rendered ol { margin: 0 0 10px; padding-left: 20px; }
     .preview-rendered li { margin: 3px 0; }
     .preview-rendered strong { font-weight: 650; }
+    .preview-table-scroll {
+      max-width: 100%;
+      margin: 10px 0;
+      overflow-x: auto;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+    }
+    .preview-table-scroll table {
+      width: 100%;
+      border-collapse: collapse;
+    }
+    .preview-table-scroll th, .preview-table-scroll td {
+      min-width: 80px;
+      padding: 8px 12px;
+      border-bottom: 1px solid var(--border);
+      vertical-align: top;
+      overflow-wrap: anywhere;
+    }
+    .preview-table-scroll th:not([align]) { text-align: start; }
+    .preview-table-scroll th { background: var(--bg-subtle); font-weight: 650; }
+    .preview-table-scroll tbody tr:nth-child(even) { background: var(--bg-subtle); }
+    .preview-table-scroll tbody tr:last-child td { border-bottom: 0; }
     .preview-rendered code {
       font: 11.5px var(--font-mono);
       background: var(--bg-subtle);
@@ -1956,7 +2005,6 @@
     html[data-layout="compact"] .board:not([data-pane="chat"]) .pane-chat { display: none; }
     html[data-layout="compact"] .mobile-nav { display: block; }
     html[data-layout="compact"] .seg-tabs,
-    html[data-layout="compact"] .ws-actions,
     html[data-layout="compact"] .statusbar { display: none; }
     html[data-layout="compact"] .ws-head { min-height: 44px; padding: 4px 10px; }
     html[data-layout="compact"] .log-gutter { width: 22px; min-height: 22px; }
@@ -1983,7 +2031,6 @@
     html[data-layout="compact"] .msg-user { margin-left: 16px; }
     html[data-layout="compact"] #promptInput,
     html[data-layout="compact"] .field input,
-    html[data-layout="compact"] .channel-row select { font-size: 16px; }
     html[data-layout="compact"] #promptInput { min-height: 40px; }
     html[data-layout="compact"] .composer-dock { padding: 7px 8px calc(9px + env(safe-area-inset-bottom)); }
     html[data-layout="compact"] .composer { border-radius: 15px; }
@@ -2096,6 +2143,8 @@
       <symbol id="i-x" viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></symbol>
       <symbol id="i-chevron-left" viewBox="0 0 24 24"><path d="m15 18-6-6 6-6"/></symbol>
       <symbol id="i-chevron-right" viewBox="0 0 24 24"><path d="m9 18 6-6-6-6"/></symbol>
+      <symbol id="i-arrow-up-right" viewBox="0 0 24 24"><path d="M6 18 18 6M8 6h10v10"/></symbol>
+      <symbol id="i-arrow-down-right" viewBox="0 0 24 24"><path d="m6 6 12 12M8 18h10V8"/></symbol>
       <symbol id="i-maximize" viewBox="0 0 24 24"><path d="M8 3H5a2 2 0 0 0-2 2v3M21 8V5a2 2 0 0 0-2-2h-3M16 21h3a2 2 0 0 0 2-2v-3M3 16v3a2 2 0 0 0 2 2h3"/></symbol>
       <symbol id="i-minimize" viewBox="0 0 24 24"><path d="M8 3v3a2 2 0 0 1-2 2H3M16 3v3a2 2 0 0 0 2 2h3M21 16h-3a2 2 0 0 0-2 2v3M3 16h3a2 2 0 0 1 2 2v3"/></symbol>
       <symbol id="i-arrow-up" viewBox="0 0 24 24"><path d="M12 19V5M5 12l7-7 7 7"/></symbol>
@@ -2203,6 +2252,9 @@
           </div>
 
           <div class="topbar-actions">
+            <button class="icon-btn plain" id="desktopBtn" data-open-desktop type="button" aria-haspopup="dialog" aria-controls="desktopPreview" aria-label="查看 Agent 桌面" title="Agent 桌面" hidden>
+              <svg class="icon"><use href="#i-monitor"></use></svg>
+            </button>
             <button class="icon-btn plain sys-btn" id="sysBtn" type="button" aria-haspopup="dialog" aria-expanded="false" aria-controls="sysPopover" aria-label="查看本机资源占用" title="本机资源占用">
               <svg class="icon"><use href="#i-activity"></use></svg>
             </button>
@@ -2328,14 +2380,6 @@
                   <svg class="icon"><use href="#i-terminal"></use></svg><span>日志</span>
                 </button>
               </nav>
-              <div class="ws-actions">
-                <button class="icon-btn" type="button" id="wsStreamBtn" disabled title="远程桌面视频流尚未接入">
-                  <svg class="icon"><use href="#i-wifi-off"></use></svg><span>视频流未接入</span>
-                </button>
-                <button class="icon-btn" type="button" id="wsTakeoverBtn" disabled title="触控接管尚未接入">
-                  <svg class="icon"><use href="#i-mouse-pointer"></use></svg><span>接管未接入</span>
-                </button>
-              </div>
             </div>
 
             <div class="ws-body">
@@ -2346,8 +2390,8 @@
                     <div class="eco-hero-head">
                       <div class="eco-icon" aria-hidden="true"><svg class="icon icon-lg"><use href="#i-leaf"></use></svg></div>
                       <div>
-                        <div class="eco-title">省流遥测模式 <span class="tag">无视频通道</span></div>
-                        <p class="eco-copy">任务台支持本地 HTTP / WebSocket，以及远程 WebRTC 数据通道，不传输视频画面。手机或 Pad 在蜂窝网络下同样没有视频流量；任务台也不会渲染任何模拟的远端桌面。</p>
+                        <div class="eco-title">任务遥测 <span class="tag">任务进度</span></div>
+                        <p class="eco-copy">这里显示 Agent 的任务状态和工具活动。支持桌面预览的实例可以从右侧入口查看画面。</p>
                       </div>
                     </div>
                     <div class="eco-stats">
@@ -2379,23 +2423,14 @@
                     </div>
                   </div>
 
-                  <div class="card channel-card">
+                  <div class="card desktop-card">
                     <div class="card-head">
-                      <svg class="icon icon-sm"><use href="#i-cast"></use></svg>
-                      <span>远程桌面视频流</span>
-                      <span class="tag">未接入</span>
+                      <svg class="icon icon-sm"><use href="#i-monitor"></use></svg>
+                      <span>Agent 桌面</span>
+                      <span class="tag" id="desktopCardBadge">正在检查</span>
+                      <button class="btn-ghost" type="button" id="desktopCardBtn" data-open-desktop aria-haspopup="dialog" aria-controls="desktopPreview" hidden>查看桌面</button>
                     </div>
-                    <p class="channel-note">当前版本的 WebRTC 仅承载任务数据和控制指令，不提供实时画面和触控接管。下方画质与开启控件是为后续接入预留的禁用占位，不会发起连接。</p>
-                    <div class="channel-row">
-                      <label class="muted" for="qualitySelect">画质</label>
-                      <select id="qualitySelect" disabled aria-label="视频画质（尚未接入）">
-                        <option>省流 360p · 15fps</option>
-                        <option selected>均衡 720p · 30fps</option>
-                        <option>超清 1080p · 60fps</option>
-                      </select>
-                      <button class="btn-ghost" type="button" id="startStreamBtn" disabled><svg class="icon icon-sm"><use href="#i-play"></use></svg>建立实时流</button>
-                      <button class="btn-ghost" type="button" id="takeoverBtnInline" disabled><svg class="icon icon-sm"><use href="#i-mouse-pointer"></use></svg>触控接管</button>
-                    </div>
+                    <p id="desktopCardNote">正在检查此实例的桌面预览能力。</p>
                   </div>
                 </div>
               </section>
@@ -2689,5 +2724,38 @@
   <script src="/vendor/highlight.js" defer></script>
   <script src="/vendor/purify.js" defer></script>
   <script src="/tasks.js" defer></script>
+  <button class="desktop-dock" id="desktopDock" type="button" data-open-desktop aria-haspopup="dialog" aria-controls="desktopPreview" aria-label="展开 Agent 桌面" hidden>
+    <span class="desktop-dock-frame" aria-hidden="true">
+      <svg class="icon"><use href="#i-monitor"></use></svg>
+      <img id="desktopDockImage" alt="" hidden>
+    </span>
+    <span class="desktop-dock-label">
+      <svg class="icon icon-sm" aria-hidden="true"><use href="#i-monitor"></use></svg>
+      <strong>Agent 桌面</strong>
+      <svg class="icon icon-sm" aria-hidden="true"><use href="#i-arrow-up-right"></use></svg>
+    </span>
+  </button>
+  <dialog class="desktop-preview" id="desktopPreview" aria-labelledby="desktopPreviewTitle">
+    <form method="dialog">
+      <strong id="desktopPreviewTitle">Agent 桌面 · 只读预览</strong>
+      <div class="desktop-preview-actions">
+        <details class="desktop-tools" id="desktopTools">
+          <summary class="btn-ghost">桌面操作</summary>
+          <div class="desktop-tools-panel">
+            <button type="button" id="desktopRefreshBtn">刷新画面</button>
+            <button type="button" data-desktop-maintenance="restart-browser" hidden>重启 Chromium</button>
+            <button type="button" data-desktop-maintenance="restart-window-manager" hidden>重启窗口管理器</button>
+          </div>
+        </details>
+        <button class="btn-ghost" type="button" id="desktopControlBtn" hidden>接管键鼠</button>
+        <button class="icon-btn plain" type="submit" aria-label="收起桌面预览" title="收起桌面预览"><svg class="icon" aria-hidden="true"><use href="#i-arrow-down-right"></use></svg></button>
+      </div>
+    </form>
+    <p class="desktop-status-line">
+      <span id="desktopPreviewStatus"></span>
+      <span id="desktopControlStatus" role="status" hidden></span>
+    </p>
+    <img id="desktopPreviewImage" alt="Celesto 虚拟桌面" draggable="false" tabindex="-1" hidden>
+  </dialog>
 </body>
 </html>

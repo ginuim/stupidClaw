@@ -1,3 +1,4 @@
+import { celestoDesktopConfig, controlCelestoDesktop, createCelestoPreview, DesktopControlError } from "../celesto.js";
 import { timingSafeEqual } from "node:crypto";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import path from "node:path";
@@ -56,7 +57,7 @@ function json(res: ServerResponse, status: number, data: unknown): void {
   res.end(JSON.stringify(data));
 }
 
-async function readTaskText(req: IncomingMessage, textOnly = false): Promise<{ text: string; sessionId?: string; modelSelection?: ModelSelection; files?: ReturnType<typeof parseAttachments> }> {
+async function readJson(req: IncomingMessage, limit: number): Promise<{ body: unknown; size: number }> {
   if (!req.headers["content-type"]?.startsWith("application/json")) {
     throw new RequestError(415, "需要 JSON 格式。");
   }
@@ -65,18 +66,21 @@ async function readTaskText(req: IncomingMessage, textOnly = false): Promise<{ t
   // Keep the socket open long enough to send a 413 response.
   for await (const chunk of req.iterator({ destroyOnReturn: false })) {
     size += chunk.length;
-    if (size > (textOnly ? 64 * 1024 : TASK_BODY_LIMIT)) {
+    if (size > limit) {
       req.resume();
       throw new RequestError(413, "消息体积超出限制。");
     }
     chunks.push(chunk);
   }
-  let body: unknown;
   try {
-    body = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+    return { body: JSON.parse(Buffer.concat(chunks).toString("utf8")), size };
   } catch {
-    throw new RequestError(400, "任务格式无效。");
+    throw new RequestError(400, "消息格式无效。");
   }
+}
+
+async function readTaskText(req: IncomingMessage, textOnly = false): Promise<{ text: string; sessionId?: string; modelSelection?: ModelSelection; files?: ReturnType<typeof parseAttachments> }> {
+  const { body, size } = await readJson(req, textOnly ? 64 * 1024 : TASK_BODY_LIMIT);
   const fields = body as { text?: unknown; attachments?: unknown } | null;
   let files: ReturnType<typeof parseAttachments> = [];
   if (!textOnly) {
@@ -128,6 +132,8 @@ export async function startTaskServer(board: TaskBoard, options: {
   if (token.length < 16 || /\s/.test(token)) throw new Error("STUPID_TASK_TOKEN 至少需要 16 个非空白字符。");
   const secret = Buffer.from(token);
   const systemStats = createSystemStats();
+  const desktop = celestoDesktopConfig();
+  const desktopPreview = desktop && createCelestoPreview(desktop);
   function authorized(value: string): boolean {
     const candidate = Buffer.from(value);
     return candidate.length === secret.length && timingSafeEqual(candidate, secret);
@@ -143,11 +149,36 @@ export async function startTaskServer(board: TaskBoard, options: {
         !req.headers.authorization?.startsWith("Bearer ")) {
       throw new RequestError(401, "访问密钥无效。");
     }
+    if (pathname === "/api/desktop" && req.method === "GET") {
+      return json(res, 200, { enabled: Boolean(desktopPreview) });
+    }
+    if (pathname === "/api/desktop/control" && req.method === "POST") {
+      if (!desktop) throw new RequestError(404, "未配置 Celesto 桌面。");
+      try {
+        return json(res, 200, await controlCelestoDesktop(desktop, (await readJson(req, 4096)).body));
+      } catch (error) {
+        if (error instanceof DesktopControlError) throw new RequestError(error.status, error.message);
+        throw error;
+      }
+    }
+    if (pathname === "/api/desktop/frame" && req.method === "GET") {
+      if (!desktopPreview) throw new RequestError(404, "未配置 Celesto 桌面。");
+      let image: Buffer;
+      try {
+        image = await desktopPreview();
+      } catch {
+        throw new RequestError(503, "无法截取桌面，请检查 Celesto 实例是否在运行、显示器 :99 和 ffmpeg 是否可用。");
+      }
+      res.writeHead(200, { "Content-Type": "image/jpeg", "Cache-Control": "no-store" });
+      res.end(image);
+      return;
+    }
     if (pathname === "/api/artifacts" && req.method === "GET") {
       return json(res, 200, await board.listArtifactFiles());
     }
-    if (pathname === "/api/system") {
-      if (req.method === "GET") return json(res, 200, await systemStats.snapshot());
+    if (pathname === "/api/system" && req.method === "GET") {
+      if (searchParams.get("desktop") === "1") return json(res, 200, { enabled: Boolean(desktopPreview), control: Boolean(desktop) });
+      return json(res, 200, await systemStats.snapshot());
     }
     if (pathname === "/api/tasks/models" && req.method === "GET") return json(res, 200, await readModelCatalog());
     if (pathname === "/api/sessions") {

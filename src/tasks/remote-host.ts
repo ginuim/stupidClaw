@@ -101,7 +101,7 @@ export function startRemoteHost(options: { url: string; token: string; localUrl:
                   clearUpload();
                 }
                 if (busy >= 8) throw new Error("远程通道繁忙，请稍后重试。");
-                if (typeof msg.url !== "string" || !/^\/api\/(tasks|sessions|system|artifacts)(?:[/?]|$)/.test(msg.url) || msg.url.includes("\\") || !["GET", "POST"].includes(msg.method)) return close();
+                if (typeof msg.url !== "string" || !/^\/api\/(tasks|sessions|system|artifacts|desktop)(?:[/?]|$)/.test(msg.url) || msg.url.includes("\\") || !["GET", "POST"].includes(msg.method)) return close();
                 const target = new URL(msg.url, options.localUrl);
                 if (target.origin !== new URL(options.localUrl).origin || !target.pathname.startsWith("/api/")) return close();
                 busy++;

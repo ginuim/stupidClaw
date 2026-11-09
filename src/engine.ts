@@ -1,3 +1,4 @@
+import { celestoDesktopConfig, createCelestoBashTool } from "./celesto.js";
 import fs from "node:fs";
 import { clampThinkingLevel, getSupportedThinkingLevels } from "@earendil-works/pi-ai";
 import { isThinkingLevel, readModelConfig, splitModelRef, type ModelConfig, type ModelSelection } from "./model-config.js";
@@ -474,8 +475,10 @@ async function createChatSession(chatId: string, selection?: ModelSelection): Pr
   await loader.reload();
 
   const bash = createTimedBashTool(workspaceRoot());
+  const desktop = celestoDesktopConfig();
   const controlledTools = [
     toolControl.wrap(bash),
+    ...(desktop ? [toolControl.wrap(createCelestoBashTool(workspaceRoot(), desktop))] : []),
     toolControl.wrap(createReadToolDefinition(workspaceRoot())),
     toolControl.wrap(createWriteToolDefinition(workspaceRoot())),
     toolControl.wrap(createEditToolDefinition(workspaceRoot())),
