@@ -1966,6 +1966,23 @@
     [data-theme="dark"] :is(.hljs-number, .hljs-built_in, .hljs-variable) { color: #f5b982; }
     [data-theme="dark"] :is(.hljs-title, .hljs-section, .hljs-tag) { color: #9cc0ff; }
     [data-theme="dark"] :is(.hljs-comment, .hljs-meta) { color: #a5adc0; }
+
+    /* Keep session navigation beside the conversation on desktop. */
+    html:not([data-layout="compact"]) .task-list-panel {
+      flex: 0 0 210px; width: 210px; max-height: none;
+      border-bottom: 0; border-right: 1px solid var(--border);
+    }
+    html:not([data-layout="compact"]) .pane-chat { flex: 1.2; width: auto; }
+    html:not([data-layout="compact"]) .pane-workspace { flex: 1; }
+    .agent-context { display: flex; flex-direction: column; gap: 6px; padding: 12px 8px 16px; }
+    .agent-context strong { font-size: 12px; }
+    .agent-context span { color: var(--text-3); font-size: 11px; }
+    .roadmap-list { max-height: min(120px, 16dvh); overflow: auto; }
+    .stream { scrollbar-gutter: stable; padding: 20px clamp(14px, 2vw, 30px); }
+    .stream > * { flex-shrink: 0; }
+    .msg-text { line-height: 1.85; overflow-wrap: anywhere; }
+    .latest-row { flex: 0 0 auto; display: flex; justify-content: center; padding: 4px; }
+    html[data-layout="compact"] .task-list-panel { flex: 0 0 auto; max-height: 25dvh; }
   </style>
 </head>
 <body>
@@ -2120,6 +2137,11 @@
         </header>
 
         <main class="workspace">
+            <div class="task-list-panel" id="sessionPanel" hidden>
+              <div class="agent-context"><strong>当前智能体</strong><span>当前连接实例 · 会话</span></div>
+              <ul class="task-list" id="sessionList"></ul>
+              <p class="empty-note" id="sessionListEmpty" hidden>还没有会话，点「新建会话」开始新话题。</p>
+            </div>
           <!-- ==================== CHAT PANE ==================== -->
           <section class="pane-chat" id="paneChat">
             <div class="chat-head">
@@ -2141,10 +2163,7 @@
               </div>
             </div>
 
-            <div class="task-list-panel" id="sessionPanel" hidden>
-              <ul class="task-list" id="sessionList"></ul>
-              <p class="empty-note" id="sessionListEmpty" hidden>还没有会话，点「新建会话」开始新话题。</p>
-            </div>
+
 
             <div class="roadmap" id="roadmap">
               <button class="roadmap-toggle" id="roadmapToggle" type="button" aria-expanded="true" aria-controls="roadmapList" title="步骤状态由真实事件推导">
@@ -2159,6 +2178,7 @@
 
             <div class="stream" id="stream" role="log" aria-live="off" aria-label="对话与执行进度"></div>
 
+            <div class="latest-row"><button class="chip" id="jumpLatestBtn" type="button">↓ 回到最新</button></div>
             <div class="composer-dock">
               <form class="composer" id="composerForm">
                 <div class="chip-row" id="quickChips">

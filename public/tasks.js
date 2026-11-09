@@ -3232,3 +3232,7 @@ function boot() {
 }
 
 boot();
+
+$("jumpLatestBtn").addEventListener("click", () => {
+  $("stream").scrollTo({ top: $("stream").scrollHeight, behavior: "instant" });
+});
