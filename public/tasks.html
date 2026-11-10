@@ -1377,13 +1377,27 @@
       background: var(--bg-panel);
       color: var(--text);
       border: 1px solid var(--border);
-      border-radius: 14px;
+      border-radius: 16px;
+      box-shadow: var(--shadow-float);
     }
     .desktop-preview::backdrop { background: rgb(0 0 0 / 48%); }
-    .desktop-preview form { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
-    .desktop-preview form > strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-    .desktop-preview-actions { display: flex; align-items: center; flex: 0 0 auto; gap: 8px; }
-    .desktop-preview-actions .btn-ghost { white-space: nowrap; min-height: 34px; }
+    .desktop-preview form { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+    .desktop-preview-heading { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
+    .desktop-preview-heading strong { font-size: 14px; }
+    .desktop-preview-mode {
+      padding: 2px 7px;
+      border-radius: 999px;
+      background: var(--bg-subtle);
+      color: var(--text-2);
+      font-size: 11px;
+    }
+    .desktop-preview[data-controlling] .desktop-preview-mode {
+      background: var(--accent-soft);
+      color: var(--accent);
+    }
+    .desktop-preview-actions { display: flex; align-items: center; gap: 4px; margin-left: auto; }
+    .desktop-control { padding: 0 10px; font-size: 12px; font-weight: 650; white-space: nowrap; }
+    .desktop-control:disabled { opacity: 0.6; cursor: wait; }
     .desktop-preview img[data-controlling="true"] { cursor: crosshair; touch-action: none; user-select: none; }
     .desktop-preview img:focus-visible { outline: 2px solid var(--text); outline-offset: 3px; }
     .desktop-status-line { display: flex; align-items: baseline; gap: 10px; min-width: 0; margin: 4px 0 10px; font-size: 12px; color: var(--text-3); white-space: nowrap; }
@@ -1391,7 +1405,9 @@
     .desktop-status-line > span:first-child:not(:only-child) { flex: 0 0 auto; max-width: 48%; }
     .desktop-status-line > span:last-child { color: var(--text-2); }
     .desktop-tools { position: relative; }
-    .desktop-tools summary { cursor: pointer; white-space: nowrap; }
+    .desktop-tools summary { display: flex; box-sizing: border-box; list-style: none; cursor: pointer; }
+    .desktop-tools summary::-webkit-details-marker { display: none; }
+    .desktop-tools[open] summary { color: var(--text); background: var(--bg-subtle); border-color: var(--border); }
     .desktop-tools-panel { position: absolute; right: 0; top: calc(100% + 5px); z-index: 1; display: grid; min-width: 160px; padding: 4px; border: 1px solid var(--border); border-radius: 10px; background: var(--bg-elevated); box-shadow: var(--shadow-float); }
     .desktop-tools-panel button { padding: 8px; border: 0; border-radius: 6px; color: var(--text); background: transparent; text-align: left; white-space: nowrap; cursor: pointer; }
     .desktop-tools-panel button:hover, .desktop-tools-panel button:focus-visible { background: var(--bg-subtle); }
@@ -2145,6 +2161,7 @@
       <symbol id="i-chevron-right" viewBox="0 0 24 24"><path d="m9 18 6-6-6-6"/></symbol>
       <symbol id="i-arrow-up-right" viewBox="0 0 24 24"><path d="M6 18 18 6M8 6h10v10"/></symbol>
       <symbol id="i-arrow-down-right" viewBox="0 0 24 24"><path d="m6 6 12 12M8 18h10V8"/></symbol>
+      <symbol id="i-ellipsis" viewBox="0 0 24 24" fill="currentColor" stroke="none"><circle cx="5" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="19" cy="12" r="1.6"/></symbol>
       <symbol id="i-maximize" viewBox="0 0 24 24"><path d="M8 3H5a2 2 0 0 0-2 2v3M21 8V5a2 2 0 0 0-2-2h-3M16 21h3a2 2 0 0 0 2-2v-3M3 16v3a2 2 0 0 0 2 2h3"/></symbol>
       <symbol id="i-minimize" viewBox="0 0 24 24"><path d="M8 3v3a2 2 0 0 1-2 2H3M16 3v3a2 2 0 0 0 2 2h3M21 16h-3a2 2 0 0 0-2 2v3M3 16h3a2 2 0 0 1 2 2v3"/></symbol>
       <symbol id="i-arrow-up" viewBox="0 0 24 24"><path d="M12 19V5M5 12l7-7 7 7"/></symbol>
@@ -2334,7 +2351,7 @@
                 </div>
                 <div class="attachment-list" id="attachmentDraft" aria-label="待发送附件" hidden></div>
                 <div class="composer-row">
-                  <input id="attachmentInput" type="file" multiple hidden accept=".doc,.docx,.docm,.xls,.xlsx,.xlsm,.xlsb,.ppt,.pptx,.pptm,.pps,.ppsx,.ppsm,.pot,.odt,.ods,.odp,.rtf,.epub,.csv,.pdf,.md,.markdown,.png,.jpg,.jpeg,.gif,.webp,.avif,.bmp,.ico">
+                  <input id="attachmentInput" type="file" multiple hidden>
                   <button class="icon-btn plain" type="button" id="attachBtn" aria-label="添加文档或图片" title="添加文档或图片">
                     <svg class="icon"><use href="#i-plus"></use></svg>
                   </button>
@@ -2737,17 +2754,23 @@
   </button>
   <dialog class="desktop-preview" id="desktopPreview" aria-labelledby="desktopPreviewTitle">
     <form method="dialog">
-      <strong id="desktopPreviewTitle">Agent 桌面 · 只读预览</strong>
+      <div class="desktop-preview-heading">
+        <strong id="desktopPreviewTitle">Agent 桌面</strong>
+        <span class="desktop-preview-mode" id="desktopPreviewMode">只读预览</span>
+      </div>
       <div class="desktop-preview-actions">
+        <button class="icon-btn accent desktop-control" type="button" id="desktopControlBtn" hidden>
+          <svg class="icon icon-sm" aria-hidden="true"><use href="#i-mouse-pointer"></use></svg>
+          <span id="desktopControlLabel">接管 Agent 桌面</span>
+        </button>
         <details class="desktop-tools" id="desktopTools">
-          <summary class="btn-ghost">桌面操作</summary>
+          <summary class="icon-btn plain" aria-label="桌面操作" title="桌面操作"><svg class="icon" aria-hidden="true"><use href="#i-ellipsis"></use></svg></summary>
           <div class="desktop-tools-panel">
             <button type="button" id="desktopRefreshBtn">刷新画面</button>
             <button type="button" data-desktop-maintenance="restart-browser" hidden>重启 Chromium</button>
             <button type="button" data-desktop-maintenance="restart-window-manager" hidden>重启窗口管理器</button>
           </div>
         </details>
-        <button class="btn-ghost" type="button" id="desktopControlBtn" hidden>接管键鼠</button>
         <button class="icon-btn plain" type="submit" aria-label="收起桌面预览" title="收起桌面预览"><svg class="icon" aria-hidden="true"><use href="#i-arrow-down-right"></use></svg></button>
       </div>
     </form>

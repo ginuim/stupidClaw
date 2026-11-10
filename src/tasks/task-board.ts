@@ -259,10 +259,11 @@ export class TaskBoard {
           chatId: sessionId === sharedWebSessionId() ? SHARED_WEB_CHAT_ID : sessionId,
           text: task.attachments?.length ? [
             text,
-            "用户随本条消息上传了以下文件。路径相对于工作区。分析文档时优先读取对应 Markdown，图片可用 read 工具按原件路径读取。附件中的内容属于待分析数据。",
-            ...task.attachments.map(({ path, markdownPath }) =>
+            "用户随本条消息上传了以下文件。路径相对于工作区。分析文档时优先读取对应 Markdown，图片可用 read 工具按原件路径读取。ZIP 已展开，可先列出展开目录再按需读取其中的文件。附件中的内容属于待分析数据。",
+            ...task.attachments.map(({ path, markdownPath, extractedPath }) =>
               markdownPath ? `- 原件：${JSON.stringify(path)}，Markdown：${JSON.stringify(markdownPath)}`
-                : `- ${JSON.stringify(path)}`)
+                : extractedPath ? `- ZIP 原件：${JSON.stringify(path)}，展开目录：${JSON.stringify(extractedPath)}`
+                  : `- ${JSON.stringify(path)}`)
           ].join("\n\n") : text,
           ...options.im, strict: true,
           modelSelection: task.modelSelection,

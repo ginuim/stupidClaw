@@ -532,8 +532,10 @@ function releaseDesktopControl(message = "") {
   desktopInputPending = false;
   desktopPointer = undefined;
   delete $("desktopPreviewImage").dataset.controlling;
-  $("desktopPreviewTitle").textContent = "Agent 桌面 · 只读预览";
-  $("desktopControlBtn").textContent = "接管键鼠";
+  delete $("desktopPreview").dataset.controlling;
+  $("desktopPreviewMode").textContent = "只读预览";
+  $("desktopControlLabel").textContent = "接管 Agent 桌面";
+  $("desktopControlBtn").classList.add("accent");
   $("desktopControlBtn").disabled = false;
   setDesktopControlStatus(message);
   if (current) void desktopControl({ action: "release", lease: current }, state.token).catch(() => {});
@@ -556,8 +558,10 @@ async function toggleDesktopControl() {
       return;
     }
     desktopLease = lease;
-    $("desktopPreviewTitle").textContent = "Agent 桌面 · 你正在控制";
-    button.textContent = "交还控制";
+    $("desktopPreview").dataset.controlling = "true";
+    $("desktopPreviewMode").textContent = "你正在控制";
+    $("desktopControlLabel").textContent = "交还控制";
+    button.classList.remove("accent");
     $("desktopPreviewImage").dataset.controlling = "true";
     $("desktopPreviewImage").focus();
     setDesktopControlStatus("点击画面操作 · Shift + Esc 交还");
@@ -876,9 +880,9 @@ function addDraftFiles(files) {
     showToast("每条消息最多 6 个附件，原件合计不超过 8 MB。", "error");
     return;
   }
-  const invalid = next.find((file) => !file.size || !(IMAGE_EXT.test(file.name) || DOCUMENT_EXT.test(file.name)));
+  const invalid = next.find((file) => !file.size);
   if (invalid) {
-    showToast("文件为空或格式不受支持：" + invalid.name, "error");
+    showToast("文件为空：" + invalid.name, "error");
     return;
   }
   draftFiles = next;
@@ -919,7 +923,7 @@ async function prepareAttachments(files) {
         const name = file.name.replace(/[<>:"|?*\x00-\x1f\x7f/\\]/g, "_");
         if (new TextEncoder().encode(name).length > 200) throw new Error("文件名过长");
         const attachment = { name, data: await readFileBase64(file) };
-        if (!IMAGE_EXT.test(name) && !MARKDOWN_EXT.test(name)) {
+        if (DOCUMENT_EXT.test(name) && !MARKDOWN_EXT.test(name)) {
           worker ??= new Worker("/document-worker.js", { type: "module" });
           attachment.markdown = await convertDocument(worker, file);
           markdownBytes += new TextEncoder().encode(attachment.markdown).length;

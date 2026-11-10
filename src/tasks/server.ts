@@ -6,7 +6,7 @@ import { pipeline } from "node:stream/promises";
 import { WebSocket, WebSocketServer } from "ws";
 import { getModelCatalog } from "../engine.js";
 import { isThinkingLevel, type ModelSelection } from "../model-config.js";
-import { parseAttachments, saveAttachments, TASK_BODY_LIMIT } from "./attachments.js";
+import { InvalidZipError, parseAttachments, saveAttachments, TASK_BODY_LIMIT } from "./attachments.js";
 import { serveConsoleAsset, setConsoleHeaders } from "./console-assets.js";
 import { listArtifacts, openArtifact } from "./artifacts.js";
 import { createSystemStats } from "./system-stats.js";
@@ -189,7 +189,11 @@ export async function startTaskServer(board: TaskBoard, options: {
       if (req.method === "GET") return json(res, 200, board.list());
       if (req.method === "POST") {
         const { text, sessionId, modelSelection, files } = await readTaskText(req);
-        const upload = files?.length ? await saveAttachments(board.workspace, files) : undefined;
+        const upload = await (files?.length ? saveAttachments(board.workspace, files) : Promise.resolve(undefined))
+          .catch((error) => {
+            if (error instanceof InvalidZipError) throw new RequestError(400, error.message);
+            throw error;
+          });
         let submitted;
         try {
           submitted = board.submit(text, { sessionId, modelSelection, attachments: upload?.attachments });

@@ -165,9 +165,14 @@ test("公网信令鉴权、页面与真实 DataChannel 任务闭环", { timeout:
   const markdown = "# 转换结果\n\n| 名称 | 数值 |";
   const original = Buffer.alloc(96 * 1024, 0x52);
   const image = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aKzUAAAAASUVORK5CYII=", "base64");
+  // ZIP fixtures contain one deflated file each, with a normal or traversing path.
+  const zip = "UEsDBBQAAAAIAFeaal1b+W1rEAAAAA4AAAAOAAAAZG9jcy9yZWFkbWUubWRTVojyDFBIzs8rSc0r4QIAUEsBAhQDFAAAAAgAV5pqXVv5bWsQAAAADgAAAA4AAAAAAAAAAAAAAIABAAAAAGRvY3MvcmVhZG1lLm1kUEsFBgAAAAABAAEAPAAAADwAAAAAAA==";
+  const unsafeZip = "UEsDBBQAAAAIAFeaal1b+W1rEAAAAA4AAAAMAAAALi4vZXNjYXBlLm1kU1aI8gxQSM7PK0nNK+ECAFBLAQIUAxQAAAAIAFeaal1b+W1rEAAAAA4AAAAMAAAAAAAAAAAAAACAAQAAAAAuLi9lc2NhcGUubWRQSwUGAAAAAAEAAQA6AAAAOgAAAAAA";
   const payload = JSON.stringify({ text: "", attachments: [
     { name: "原件.xls", data: original.toString("base64"), markdown },
-    { name: "图.png", data: image.toString("base64") }
+    { name: "图.png", data: image.toString("base64") },
+    { name: "archive.ZIP", data: zip },
+    { name: "notes.txt", data: Buffer.from("plain text").toString("base64") }
   ] });
   assert.equal((await request("/api/tasks", "POST", JSON.stringify({ text: "上传", attachments: [
     { name: "../escape.png", data: image.toString("base64") }
@@ -177,17 +182,26 @@ test("公网信令鉴权、页面与真实 DataChannel 任务闭环", { timeout:
   ] }))).status, 400);
   await assert.rejects(request("/api/tasks", "POST", payload, "Bearer wrong", true), /访问密钥无效/);
   await assert.rejects(fs.readdir(path.join(workspace, "tmp-uploads")), { code: "ENOENT" });
+  const invalidUpload = await request("/api/tasks", "POST", JSON.stringify({ text: "", attachments: [
+    { name: "unsafe.zip", data: unsafeZip }
+  ] }));
+  assert.equal(invalidUpload.status, 400);
+  assert.deepEqual(await fs.readdir(path.join(workspace, "tmp-uploads")), []);
   const uploaded = await request("/api/tasks", "POST", payload, `Bearer ${token}`, true);
   assert.equal(uploaded.status, 201);
   const uploadedId = JSON.parse(uploaded.body).id;
   const task = JSON.parse((await request(`/api/tasks/${uploadedId}`)).body);
   assert.equal(task.status, "failed");
   assert.equal(task.text, "请查看附件。");
-  const [document, picture] = task.attachments;
+  const [document, picture, archive, notes] = task.attachments;
   assert.deepEqual(await fs.readFile(path.join(workspace, document.path)), original);
   assert.equal(await fs.readFile(path.join(workspace, document.markdownPath), "utf8"), markdown);
   assert.deepEqual(await fs.readFile(path.join(workspace, picture.path)), image);
   assert.ok(attachmentPrompts[0].includes(document.markdownPath) && attachmentPrompts[0].includes(picture.path));
+  assert.equal(await fs.readFile(path.join(workspace, archive.path), "base64"), zip);
+  assert.equal(await fs.readFile(path.join(workspace, archive.extractedPath, "docs/readme.md"), "utf8"), "# ZIP content\n");
+  assert.equal(await fs.readFile(path.join(workspace, notes.path), "utf8"), "plain text");
+  assert.ok(attachmentPrompts[0].includes(archive.extractedPath) && attachmentPrompts[0].includes(notes.path));
   const retryUpload = await request(`/api/tasks/${uploadedId}/retry`, "POST");
   assert.equal(retryUpload.status, 201);
   const retriedTask = JSON.parse((await request(`/api/tasks/${JSON.parse(retryUpload.body).id}`)).body);
