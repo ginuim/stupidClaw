@@ -115,6 +115,33 @@ interface ChatSession {
 
 const chatSessions = new Map<string, ChatSession>();
 const chatTurns = new Map<string, Promise<ChatOutput>>();
+// 回退成功后短期沿用这次选中的模型，避免每轮都先撞一次已知失效的首选模型。
+// 冷却期结束后重新从首选模型开始，配置里的首选恢复可用时会自动回到它。
+const DEFAULT_STICKY_TTL_MS = 10 * 60 * 1000;
+const fallbackSticky = new Map<string, { ref: string; until: number }>();
+
+function stickyTtl(): number {
+  const raw = Number(process.env.STUPID_FALLBACK_STICKY_MS);
+  return Number.isFinite(raw) && raw >= 0 ? raw : DEFAULT_STICKY_TTL_MS;
+}
+
+function activeSticky(sessionKey: string): string | undefined {
+  const entry = fallbackSticky.get(sessionKey);
+  if (!entry) return undefined;
+  if (entry.until <= Date.now()) {
+    fallbackSticky.delete(sessionKey);
+    return undefined;
+  }
+  return entry.ref;
+}
+
+function rememberFallback(sessionKey: string, ref: string): void {
+  fallbackSticky.set(sessionKey, { ref, until: Date.now() + stickyTtl() });
+}
+
+function forgetFallback(sessionKey: string): void {
+  fallbackSticky.delete(sessionKey);
+}
 const DEBUG_ENGINE = process.env.DEBUG_STUPIDCLAW === "1";
 const DEBUG_PROMPT = process.env.DEBUG_PROMPT === "1";
 // 延迟解析：工作区根目录随 STUPID_DATA_DIR 变化
@@ -559,6 +586,7 @@ async function chatWithPi(input: ChatInput, sessionKey: string): Promise<string 
   if (config && preferred && !Object.hasOwn(config.models, preferred)) {
     throw new Error(`模型 ${preferred} 不在配置清单中。`);
   }
+  if (modelSelection?.model) forgetFallback(sessionKey);
   const chatSession = await getChatSession(sessionKey, chatId, modelSelection);
   signal?.throwIfAborted();
   if (!chatSession) {
@@ -568,8 +596,12 @@ async function chatWithPi(input: ChatInput, sessionKey: string): Promise<string 
   const { session, modelRegistry } = chatSession;
   registerDiscoveredModels(modelRegistry, config);
   const legacyModel = preferred ? undefined : pickModel(modelRegistry);
-  const first = preferred ?? modelRef(legacyModel ?? session.model!);
-  const chain = [...new Set([first, ...(config?.fallback ?? [])])];
+  const primary = preferred ?? modelRef(legacyModel ?? session.model!);
+  // 冷却期内沿用上次回退到的模型：首选模型仍然排在链上，作为它再次失败时的下一站。
+  const sticky = config && !modelSelection?.model ? activeSticky(sessionKey) : undefined;
+  const pinned = sticky && sticky !== primary && Object.hasOwn(config!.models, sticky) ? sticky : undefined;
+  const first = pinned ?? primary;
+  const chain = [...new Set([first, primary, ...(config?.fallback ?? [])])];
   const failures: string[] = [];
   let lastError: unknown;
   for (const ref of chain) {
@@ -592,7 +624,12 @@ async function chatWithPi(input: ChatInput, sessionKey: string): Promise<string 
         (config ? config.models[ref].thinkingLevel ?? "off" : defaultThinkingLevel());
       session.setThinkingLevel(canonicalThinkingLevel(model, thinkingLevel));
       signal?.throwIfAborted();
-      return await promptModel(input, chatSession, () => { steeringDelivered = true; });
+      const reply = await promptModel(input, chatSession, () => { steeringDelivered = true; });
+      if (config && !modelSelection?.model) {
+        if (ref === primary) forgetFallback(sessionKey);
+        else rememberFallback(sessionKey, ref);
+      }
+      return reply;
     } catch (error) {
       signal?.throwIfAborted();
       lastError = error;
@@ -822,6 +859,7 @@ export async function chat(input: ChatInput): Promise<ChatOutput> {
       if (input.ephemeral) {
         const session = chatSessions.get(sessionKey);
         chatSessions.delete(sessionKey);
+        forgetFallback(sessionKey);
         session?.session.dispose();
       }
     }

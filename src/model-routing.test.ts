@@ -17,7 +17,7 @@ test("模型配置拒绝未知回退项和无效思考等级", () => {
   assert.throws(() => parseModelConfig({ ...config, models: { [ref]: { thinkingLevel: "ultra" } } }), /thinkingLevel/);
 });
 
-test("模型回退沿用会话，下一轮恢复首选，也可手动切换模型与思考等级", async (t) => {
+test("模型回退沿用会话，冷却期后回到首选，也可手动切换模型与思考等级", async (t) => {
   const directory = mkdtempSync(path.join(tmpdir(), "veloce-model-routing-"));
   t.after(() => rmSync(directory, { recursive: true, force: true }));
   const primary = "custom-openai:primary";
@@ -131,9 +131,22 @@ test("模型回退沿用会话，下一轮恢复首选，也可手动切换模�
   assert.equal(calls[1].messages.filter((msg) => msg.role === "user").length, 1);
   assert.equal(calls[1].reasoning_effort, "high");
 
+  // 回退之后同一会话沿用备用模型：不再请求已知失效的首选模型
+  const stickyStart = calls.length;
+  assert.equal((await chat({ ...turn, text: "Continue." })).replyText, "reply from deepseek-flash");
+  assert.deepEqual(calls.slice(stickyStart).map((call) => call.model), ["deepseek-flash"]);
+  assert.equal(progress.filter((event) => event.type === "model_fallback").length, 1);
+  assert.equal(calls.at(-1)?.messages.filter((msg) => msg.role === "user").length, 2);
+
+  // 冷却期结束后重新从首选模型开始，成功即恢复首选
   rejectPrimary = false;
-  assert.equal((await chat({ ...turn, text: "Continue." })).replyText, "reply from primary");
-  assert.equal(calls[2].messages.filter((msg) => msg.role === "user").length, 2);
+  const expired = Date.now() + 11 * 60 * 1000;
+  const clock = t.mock.method(Date, "now", () => expired);
+  try {
+    assert.equal((await chat({ ...turn, text: "Continue later." })).replyText, "reply from primary");
+  } finally {
+    clock.mock.restore();
+  }
   assert.equal((await chat({ ...turn, text: "Switch.", modelSelection: { model: local } })).replyText, "reply from manual:7b");
   await chat({ ...turn, text: "Think.", modelSelection: { model: backup, thinkingLevel: "max" } });
   assert.equal(calls.at(-1)?.reasoning_effort, "max");
